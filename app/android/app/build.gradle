@@ -124,15 +124,26 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        release {
+            def releaseStoreFile = findProperty('FINSIGHT_UPLOAD_STORE_FILE') ?: System.getenv('FINSIGHT_UPLOAD_STORE_FILE')
+            def releaseStorePassword = findProperty('FINSIGHT_UPLOAD_STORE_PASSWORD') ?: System.getenv('FINSIGHT_UPLOAD_STORE_PASSWORD')
+            def releaseKeyAlias = findProperty('FINSIGHT_UPLOAD_KEY_ALIAS') ?: System.getenv('FINSIGHT_UPLOAD_KEY_ALIAS')
+            def releaseKeyPassword = findProperty('FINSIGHT_UPLOAD_KEY_PASSWORD') ?: System.getenv('FINSIGHT_UPLOAD_KEY_PASSWORD')
+            if (releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword) {
+                storeFile file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            def hasReleaseSigning = signingConfigs.release.storeFile != null
+            signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
             shrinkResources (findProperty('android.enableShrinkResourcesInReleaseBuilds')?.toBoolean() ?: false)
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
