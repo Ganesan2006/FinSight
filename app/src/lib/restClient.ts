@@ -10,9 +10,11 @@
 // ============================================================
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { injectWebPreconnect } from "./webScheduling";
 
 const API_URL = (process.env.EXPO_PUBLIC_API_URL || "").replace(/\/+$/, "");
 export const isApiConfigured = Boolean(API_URL);
+if (API_URL) injectWebPreconnect(API_URL);
 
 const TOKEN_KEY = "finsight.api.token";
 const WORKSPACE_CACHE_KEY = "finsight.api.workspace.v1";
@@ -54,19 +56,21 @@ export async function setAuthToken(token: string | null) {
   else await s.removeItem(TOKEN_KEY);
 }
 
-async function request<T = any>(path: string, options: { method?: string; body?: any } = {}): Promise<T> {
+async function request<T = any>(path: string, options: { method?: string; body?: any; priority?: "high" | "auto" | "low" } = {}): Promise<T> {
   if (!isApiConfigured) throw new Error("API URL is not configured (EXPO_PUBLIC_API_URL).");
   let res: Response;
   try {
     const token = await getAuthToken();
-    res = await fetch(`${API_URL}${path}`, {
+    const fetchInit: RequestInit & { priority?: "high" | "auto" | "low" } = {
       method: options.method || "GET",
       headers: {
         "Content-Type": "application/json",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-    });
+      ...(options.priority ? { priority: options.priority } : {}),
+    };
+    res = await fetch(`${API_URL}${path}`, fetchInit);
   } catch {
     throw new Error("Cannot reach the server. Make sure it is running (npm run server) and the URL/IP is correct.");
   }
@@ -140,11 +144,13 @@ export interface TransactionPageFilters {
   source?: string; accountId?: string; search?: string;
 }
 export interface TransactionPage { data: any[]; total: number; page: number; limit: number; hasMore: boolean }
-export const apiTransactionPage = (filters: TransactionPageFilters) => {
+export const apiTransactionPage = (filters: TransactionPageFilters, options?: { priority?: "high" | "auto" | "low" }) => {
   const query = Object.entries(filters).filter(([, value]) => value !== undefined && value !== "")
     .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`).join("&");
-  return request<TransactionPage>(`/api/transactions/page?${query}`);
+  return request<TransactionPage>(`/api/transactions/page?${query}`, { priority: options?.priority });
 };
+export const apiPrefetchTransactionPage = () => apiTransactionPage({ page: 1, limit: 40 }, { priority: "low" });
+export const apiPrefetchSubscriptionPlans = () => request<SubscriptionPlan[]>("/api/subscription/plans", { priority: "low" });
 
 export interface SmsInboxMessage { id: string; sender: string; body: string; timestamp: number; timezone_offset_minutes?: number }
 export interface SmsCandidate { fingerprint: string; amount: number; currency: string; type: "income" | "expense"; category: string; description: string; date: string; institution_name?: string; account_mask?: string; instrument_type?: "bank" | "credit" | "cash"; account_id?: string | null }

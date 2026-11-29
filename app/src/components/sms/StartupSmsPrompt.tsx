@@ -1,0 +1,188 @@
+// Startup SMS parsing trigger option: appears 1.5s after opening the signed-in app.
+// Never auto-reads SMS in the background; always requires explicit user trigger & review.
+import React, { useEffect, useRef, useState } from "react";
+import { Platform, Pressable, Text, View } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { FileSpreadsheet, MessageSquareText, ShieldCheck, Sparkles } from "lucide-react-native";
+import type { Engine } from "../../lib/engine";
+import type { Ctx } from "../glass/primitives";
+import { Field, PrimaryButton } from "../glass/primitives";
+import { AdaptiveDialog } from "../web/WebDialog";
+import { SmsReviewList, useSmsImportFlow } from "./SmsImportPanel";
+
+const SNOOZE_KEY = "finsight.sms.prompt.snoozeDate";
+const STARTUP_DELAY_MS = 1500;
+
+export function StartupSmsPrompt({ E, ctx }: { E: Engine; ctx: Ctx }) {
+  const [visible, setVisible] = useState(false);
+  const [pasteMode, setPasteMode] = useState(false);
+  const [pastedSms, setPastedSms] = useState("");
+  const shownForSession = useRef(false);
+  const flow = useSmsImportFlow(E);
+
+  const isSignedIn = E.profileLoaded && Boolean(E.profile?.fullName);
+
+  useEffect(() => {
+    if (!isSignedIn) {
+      shownForSession.current = false;
+      setVisible(false);
+      return;
+    }
+    if (shownForSession.current) return;
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    (async () => {
+      try {
+        const snoozedDate = await AsyncStorage.getItem(SNOOZE_KEY);
+        const todayKey = new Date().toISOString().slice(0, 10);
+        if (snoozedDate === todayKey || cancelled) return;
+      } catch {
+        // Proceed with prompt if storage check fails
+      }
+
+      timer = setTimeout(() => {
+        if (cancelled) return;
+        shownForSession.current = true;
+        setVisible(true);
+      }, STARTUP_DELAY_MS);
+    })();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [isSignedIn]);
+
+  const dismiss = () => setVisible(false);
+
+  const snoozeToday = async () => {
+    try {
+      await AsyncStorage.setItem(SNOOZE_KEY, new Date().toISOString().slice(0, 10));
+    } catch {
+      // ignore storage errors
+    }
+    setVisible(false);
+  };
+
+  const isAndroid = Platform.OS === "android";
+
+  return (
+    <AdaptiveDialog
+      visible={visible}
+      onClose={dismiss}
+      title="Scan payment SMS?"
+      subtitle="Catch recent bank & card transactions while they're fresh"
+      ctx={ctx}
+    >
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 10,
+          padding: 12,
+          borderRadius: 14,
+          borderWidth: 1,
+          borderColor: ctx.T.mint + "40",
+          backgroundColor: ctx.T.mint + "14",
+          marginBottom: 12,
+        }}
+      >
+        <View style={[ctx.s.rowIcon, { backgroundColor: ctx.T.mint + "22" }]}>
+          <MessageSquareText size={16} color={ctx.T.mint} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={ctx.s.title}>Explicit, review-first SMS parsing</Text>
+          <Text style={[ctx.s.meta, { marginTop: 3, lineHeight: 15 }]}>
+            {isAndroid
+              ? "Nothing is read until you tap below. Regex filters up to 100 recent SMS for completed transactions, and you review every match before saving."
+              : "Automatic SMS inbox access is Android-only. On this device, paste payment SMS text to preview parsing or import a CSV."}
+          </Text>
+        </View>
+      </View>
+
+      {isAndroid ? (
+        <PrimaryButton
+          ctx={ctx}
+          label={flow.smsBusy ? "Scanning SMS…" : "Scan & parse recent SMS"}
+          loading={flow.smsBusy}
+          disabled={flow.smsBusy || !E.cloud}
+          onPress={() => { void flow.syncSms(); }}
+        />
+      ) : (
+        <>
+          {!pasteMode ? (
+            <PrimaryButton
+              ctx={ctx}
+              label="Paste SMS to parse"
+              disabled={!E.cloud}
+              onPress={() => setPasteMode(true)}
+            />
+          ) : (
+            <View style={{ marginTop: 4 }}>
+              <Field
+                ctx={ctx}
+                label="Paste one or more payment SMS alerts (separate multiple with a blank line)"
+                value={pastedSms}
+                onChangeText={setPastedSms}
+                multiline
+                placeholder="e.g. Spent INR 450.00 on HDFC Bank Card XX5352 at Starbucks on 29-11-26."
+              />
+              <PrimaryButton
+                ctx={ctx}
+                label={flow.smsBusy ? "Parsing SMS…" : "Preview parsed transactions"}
+                loading={flow.smsBusy}
+                disabled={flow.smsBusy || !E.cloud || !pastedSms.trim()}
+                onPress={() => { void flow.parsePastedSms(pastedSms); }}
+              />
+            </View>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            style={[ctx.s.ghostBtn, { marginTop: 10 }]}
+            onPress={() => {
+              dismiss();
+              E.setSubpage("Export data");
+            }}
+          >
+            <FileSpreadsheet size={15} color={ctx.T.mint} />
+            <Text style={{ color: ctx.T.mint, fontSize: 11, fontWeight: "700" }}>Open CSV import instead</Text>
+          </Pressable>
+        </>
+      )}
+
+      {!E.cloud && (
+        <Text style={[ctx.s.help, { marginTop: 8 }]}>
+          Connect EXPO_PUBLIC_API_URL to enable backend SMS parsing.
+        </Text>
+      )}
+
+      <SmsReviewList
+        E={E}
+        ctx={ctx}
+        smsBusy={flow.smsBusy}
+        smsMessage={flow.smsMessage}
+        smsCandidates={flow.smsCandidates}
+        setSmsCandidates={flow.setSmsCandidates}
+        smsScanSummary={flow.smsScanSummary}
+        commitSms={flow.commitSms}
+      />
+
+      <View style={[ctx.s.securityNote, { paddingBottom: 6 }]}>
+        <ShieldCheck size={14} color={ctx.T.mint} />
+        <Text style={[ctx.s.meta, { flex: 1 }]}>Raw SMS bodies are never stored in your ledger.</Text>
+      </View>
+
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 4 }}>
+        <Pressable accessibilityRole="button" onPress={() => { void snoozeToday(); }} style={{ paddingVertical: 8, paddingHorizontal: 4 }}>
+          <Text style={ctx.s.meta}>Don&apos;t ask again today</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" onPress={dismiss} style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 8, paddingHorizontal: 6 }}>
+          <Sparkles size={13} color={ctx.T.mint} />
+          <Text style={ctx.s.link}>Not now</Text>
+        </Pressable>
+      </View>
+    </AdaptiveDialog>
+  );
+}

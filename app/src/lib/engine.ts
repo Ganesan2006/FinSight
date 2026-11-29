@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Platform, Share } from "react-native";
 import * as rest from "./restClient";
 import type { Priority } from "./goalEngine";
+import { preloadAppAssets, scheduleTask } from "./webScheduling";
 
 export type Tab = "Spend" | "Due" | "Invest" | "Goal" | "Bill";
 export type Kind = "Expense" | "Income" | "Transfer" | "Due" | "Bill" | "Goal" | "Investment";
@@ -98,10 +99,16 @@ export function useAppEngine() {
   }, []);
   const [selected, setSelected] = useState<any>(null);
   const [quickOpen, setQuickOpen] = useState(false);
+  const [quickThoughtSeed, setQuickThoughtSeed] = useState("");
+  const openQuickAdd = useCallback((thought = "") => {
+    setQuickThoughtSeed(thought);
+    setQuickOpen(true);
+  }, []);
   const [moreOpen, setMoreOpen] = useState(false);
   const [toast, setToast] = useState<string>("");
   const [notifications, setNotifications] = useState<{ id: string; title: string; body: string; time: string; read: boolean }[]>([]);
   const [offline, setOffline] = useState(false);
+  const [syncing, setSyncing] = useState(false);
 
   const [currency, setCurrency] = useState("INR");
   const [themeName, setThemeName] = useState<"dark" | "light">("dark");
@@ -215,17 +222,17 @@ export function useAppEngine() {
   const owed = dues.filter((d) => d.direction === "owed_to_me" && d.currency === currency).reduce((n, d) => n + Math.max(0, d.amount - d.paid), 0);
   const investedTotal = assets.filter((a) => a.currency === currency).reduce((n, a) => n + a.invested, 0);
   const portfolioValue = assets.filter((a) => a.currency === currency).reduce((n, a) => n + a.value, 0);
-  const monthlyBillTotals = Object.values(bills.filter((b) => b.status.toLowerCase() !== "paid").reduce((totals: Record<string, number>, b) => {
+  const monthlyBillTotalsByCurrency = bills.filter((b) => b.status.toLowerCase() !== "paid").reduce((totals: Record<string, number>, b) => {
     const frequency = b.frequency.toLowerCase();
     const monthlyAmount = b.amount * (frequency === "weekly" ? 4.33 : frequency === "yearly" ? 1 / 12 : frequency === "quarterly" ? 1 / 3 : 1);
     const code = b.currency || currency;
     totals[code] = (totals[code] || 0) + monthlyAmount;
     return totals;
-  }, {}));
-  const billRates = Object.entries(monthlyBillTotals).map(([code, amount]) => ({ amount, rate: rateFor(code) }));
+  }, {});
+  const billRates = Object.entries(monthlyBillTotalsByCurrency).map(([code, amount]) => ({ amount, rate: rateFor(code) }));
   const monthlyBills = billRates.length && billRates.every((item) => item.rate !== null)
     ? billRates.reduce((total, item) => total + item.amount * (item.rate || 0), 0)
-    : monthlyBillTotals[currency] || 0;
+    : monthlyBillTotalsByCurrency[currency] || 0;
   const availableSavings = Math.max(0, income - spent - monthlyBills);
   const remainingBillAmount = (bill: Bill) => {
     const occurrence = billOccurrences.find((item) => item.bill_id === bill.id && item.due_date === bill.date);
@@ -301,61 +308,87 @@ export function useAppEngine() {
     })));
   };
 
-  const refreshCloud = async () => {
+  const refreshCloud = async (silent = false) => {
     if (!cloud) return;
+    setSyncing(true);
     try {
       const payload = await rest.apiSync();
       hydrateFromSync(payload);
       setOffline(Boolean(payload.offline));
     } catch (e: any) {
       setOffline(true);
-      Alert.alert("Workspace sync failed", e?.message || "Could not sync with the REST API.");
+      if (!silent) Alert.alert("Workspace sync failed", e?.message || "Could not sync with the REST API.");
+    } finally {
+      setSyncing(false);
     }
   };
 
   useEffect(() => {
     let active = true;
+    const bgController = typeof AbortController !== "undefined" ? new AbortController() : undefined;
+
     (async () => {
       if (!cloud) { if (active) setProfileLoaded(true); return; }
-      // App loading → dashboard: restore the JWT session and pull the workspace.
-      if (!await rest.getAuthToken()) {
+      // App loading → dashboard: check token and preload cached snapshot immediately (SWR)
+      // while revalidating the live session in parallel.
+      const token = await rest.getAuthToken();
+      if (!token) {
         if (active) { setProfile(null); setAuthMode("welcome"); setProfileLoaded(true); }
         return;
       }
-      let me: rest.AuthUser | null = null;
-      let authRejected = false;
-      let authFailureMessage = "";
-      try { me = await rest.apiMe(); }
-      catch (error: any) {
-        if ([401, 403, 423].includes(Number(error?.status))) {
-          authRejected = true;
-          authFailureMessage = error?.message || "Please sign in again.";
-          await rest.apiLogout();
-        }
-      }
+
+      const [cached, meResult] = await Promise.all([
+        rest.apiCachedWorkspace(),
+        rest.apiMe().then((user) => ({ user, rejected: false, message: "" })).catch(async (error: any) => {
+          const rejected = [401, 403, 423].includes(Number(error?.status));
+          if (rejected) await rest.apiLogout();
+          return { user: null as rest.AuthUser | null, rejected, message: error?.message || "Please sign in again." };
+        }),
+      ]);
+
       if (!active) return;
-      if (me) {
-        setProfile({ fullName: me.fullName, email: me.email, phone: me.phone || "" });
-        await refreshCloud();
+
+      // Instant preload from local snapshot if available and not rejected
+      if (!meResult.rejected && cached?.profile) {
+        hydrateFromSync(cached);
+        setProfile({ fullName: cached.profile.full_name || "", email: cached.profile.email || "", phone: cached.profile.phone_number || "" });
+        if (!meResult.user) setOffline(true);
         setProfileLoaded(true);
-      } else if (authRejected) {
+      }
+
+      if (meResult.user) {
+        setProfile({ fullName: meResult.user.fullName, email: meResult.user.email, phone: meResult.user.phone || "" });
+        await refreshCloud(Boolean(cached?.profile));
+        if (active) setProfileLoaded(true);
+        // Low-priority background prefetching for secondary screens & provider logos
+        void scheduleTask(() => {
+          void rest.apiPrefetchTransactionPage().catch(() => undefined);
+          void rest.apiPrefetchSubscriptionPlans().catch(() => undefined);
+        }, { priority: "background", signal: bgController?.signal });
+        preloadAppAssets([
+          require("../../assets/groww.jpeg"),
+          require("../../assets/kite.png"),
+          require("../../assets/angelone.png"),
+          require("../../assets/american-express.png"),
+          require("../../assets/visa.png"),
+          require("../../assets/mastercard.png"),
+        ]);
+      } else if (meResult.rejected) {
         setProfile(null);
         setAuthMode("login");
-        setAuthError(authFailureMessage);
-      } else {
-        const cached = await rest.apiCachedWorkspace();
-        if (cached?.profile) {
-          hydrateFromSync(cached);
-          setProfile({ fullName: cached.profile.full_name || "", email: cached.profile.email || "", phone: cached.profile.phone_number || "" });
-          setOffline(true);
-        } else {
-          setProfile(null);
-          setAuthMode("welcome");
-        }
+        setAuthError(meResult.message);
+        setProfileLoaded(true);
+      } else if (!cached?.profile) {
+        setProfile(null);
+        setAuthMode("welcome");
+        setProfileLoaded(true);
       }
-      if (active) setProfileLoaded(true);
     })();
-    return () => { active = false; };
+
+    return () => {
+      active = false;
+      bgController?.abort();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -710,8 +743,8 @@ export function useAppEngine() {
   };
   return {
     cloud, profile, profileLoaded, authMode, setAuthMode, authBusy, authError, setAuthError, authInfo, setAuthInfo, authEmail, setAuthEmail,
-    refreshCloud,
-    tab, setTab: selectTab, subpage, backLabel: subpageHistory.current[subpageHistory.current.length - 1] || tab, setSubpage, goBack, selected, setSelected, quickOpen, setQuickOpen, moreOpen, setMoreOpen, toast, setToast, notifications, setNotifications,
+    refreshCloud, syncing,
+    tab, setTab: selectTab, subpage, backLabel: subpageHistory.current[subpageHistory.current.length - 1] || tab, setSubpage, goBack, selected, setSelected, quickOpen, setQuickOpen, quickThoughtSeed, setQuickThoughtSeed, openQuickAdd, moreOpen, setMoreOpen, toast, setToast, notifications, setNotifications,
     currency, themeName, accounts, tx, dues, duePayments, assets, invTx, goals, bills, billPayments, billOccurrences, budgets, categories, monthlyIncome, monthlyIncomeCurrency,
     reconciliations, exchangeRates, importBatches, offline, balance, balanceByCurrency, convertedBalanceTotal, missingBalanceCurrencies,
     monthCurrencyTotals, convertedMonthSummary, rateFor, convertToBase, budgetProgress, budgetAlerts, spendByAccount, spent, income, catTotals, categoryCurrencySpent, owe, owed, investedTotal, portfolioValue, monthlyBills, availableSavings, dueThisWeek, dueThisWeekByCurrency, overdueBills,

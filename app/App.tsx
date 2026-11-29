@@ -4,7 +4,7 @@
 // 5 tabs: Spend · Due · Invest · Goal · Bill  (+ Quick Add FAB)
 // Full supporting screen set per tab + system screens.
 // ============================================================
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, KeyboardAvoidingView, Platform, Pressable, ScrollView, StatusBar, Text, TextInput, View } from "react-native";
 import { Modal } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -14,10 +14,15 @@ import {
   ArrowLeftRight, Bell, ChevronLeft, CircleHelp, CreditCard, FileText, HandCoins,
   Plus, Search, Settings, Sparkles, Tags, Target, TrendingUp, Wallet, X,
 } from "lucide-react-native";
-import { Chips, Ctx } from "./src/components/glass/primitives";
+import { Badge, Chips, Ctx } from "./src/components/glass/primitives";
+import { AdaptiveDialog } from "./src/components/web/WebDialog";
+import { WebSpinner } from "./src/components/web/WebSpinner";
+import { StartupSmsPrompt } from "./src/components/sms/StartupSmsPrompt";
 import { makeGlassStyles, themes } from "./src/theme/glass";
 import { formatCurrency } from "./src/lib/format";
-import { useAppEngine, Engine } from "./src/lib/engine";
+import { useAppEngine, Engine, Tab } from "./src/lib/engine";
+import { scheduleTask } from "./src/lib/webScheduling";
+import { buildFrequentThoughts, loadQuickAddDraft, parseUserThought, saveQuickAddDraft } from "./src/lib/thoughtCatcher";
 import { AccountsScreen, AddTransactionScreen, CategoriesScreen, ProviderSetupScreen, SpendTab, TransactionDetailScreen, TransactionsScreen } from "./src/screens/spend/SpendScreens";
 import { DueDetailScreen, DueTab, AddDueScreen } from "./src/screens/due/DueScreens";
 import { AddInvestmentScreen, InvestTab, InvestmentDetailScreen, PortfolioBreakdownScreen } from "./src/screens/invest/InvestScreens";
@@ -61,6 +66,46 @@ export default function App() {
     return { s: makeGlassStyles(T), T, money: (n: number, currency?: string) => formatCurrency(n, currency || E.currency), iso, fmtDate };
   }, [E.themeName, E.currency]);
 
+  const [mountedTabs, setMountedTabs] = useState<Tab[]>(["Spend"]);
+
+  useEffect(() => {
+    setMountedTabs((prev) => (prev.includes(E.tab) ? prev : [...prev, E.tab]));
+  }, [E.tab]);
+
+  // Preload remaining tab views in background after first paint on web for instant tab switches
+  useEffect(() => {
+    if (Platform.OS !== "web" || !E.profileLoaded || !E.profile?.fullName) return;
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined;
+    void scheduleTask(
+      () => {
+        setMountedTabs(["Spend", "Due", "Invest", "Goal", "Bill"]);
+      },
+      { priority: "background", signal: controller?.signal },
+    );
+    return () => controller?.abort();
+  }, [E.profileLoaded, E.profile?.fullName]);
+
+  // Web keyboard shortcuts for fast thought catching & global search
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined" || !E.profile?.fullName) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const isInput = Boolean(target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable));
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        E.setTab("Spend");
+        E.setSubpage("Search");
+        return;
+      }
+      if (!isInput && event.altKey && event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        E.openQuickAdd("");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [E]);
+
   useEffect(() => {
     if (Platform.OS !== "android") return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -76,8 +121,9 @@ export default function App() {
   if (!E.profileLoaded) {
     return (
       <SafeAreaProvider><SafeAreaView style={ctx.s.safe} edges={["top", "left", "right"]}>
-        <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-          <Sparkles size={26} color={ctx.T.mint} /><Text style={[ctx.s.sub, { marginTop: 12 }]}>Loading your workspace…</Text>
+        <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12 }}>
+          <WebSpinner label="Loading your workspace" color={ctx.T.mint} />
+          <Text style={ctx.s.sub}>Loading your workspace…</Text>
         </View>
       </SafeAreaView></SafeAreaProvider>
     );
@@ -88,8 +134,8 @@ export default function App() {
   const props = { E, ctx };
   const sub = E.subpage;
 
-  const renderTab = () => {
-    switch (E.tab) {
+  const renderTabByName = (tabName: Tab) => {
+    switch (tabName) {
       case "Spend": return <SpendTab {...props} />;
       case "Due": return <DueTab {...props} />;
       case "Invest": return <InvestTab {...props} />;
@@ -169,14 +215,15 @@ export default function App() {
           <View style={ctx.s.top}>
             <View style={ctx.s.mark}><Sparkles size={16} color={ctx.T.mint} /></View>
             <Text style={ctx.s.brand}>Finance <Text style={{ color: ctx.T.muted, fontWeight: "400" }}>Copilot</Text></Text>
+            {E.syncing && !E.offline && <Badge ctx={ctx} label="Syncing" color={ctx.T.mint} />}
             <View style={{ flex: 1 }} />
-            <Pressable style={ctx.s.topButton} onPress={() => { E.setTab("Spend"); E.setSubpage("Search"); }}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Search workspace" style={ctx.s.topButton} onPress={() => { E.setTab("Spend"); E.setSubpage("Search"); }}>
               <Search size={19} color={ctx.T.muted} />
             </Pressable>
-            <Pressable style={ctx.s.topButton} onPress={() => E.setSubpage("Notifications")}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Notifications" style={ctx.s.topButton} onPress={() => E.setSubpage("Notifications")}>
               <Bell size={19} color={ctx.T.muted} />
             </Pressable>
-            <Pressable style={ctx.s.avatar} onPress={() => E.setMoreOpen(true)}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Open menu" style={ctx.s.avatar} onPress={() => E.setMoreOpen(true)}>
               <Text style={{ color: ctx.T.mint, fontWeight: "700", fontSize: 12 }}>{E.profile?.fullName.slice(0, 1).toUpperCase()}</Text>
             </Pressable>
           </View>
@@ -194,8 +241,16 @@ export default function App() {
                 </Pressable>
                 {renderSub()}
               </>
+            ) : Platform.OS === "web" ? (
+              <View style={{ position: "relative" }}>
+                {mountedTabs.map((tabName) => (
+                  <SpaWebView key={tabName} active={E.tab === tabName}>
+                    {renderTabByName(tabName)}
+                  </SpaWebView>
+                ))}
+              </View>
             ) : (
-              renderTab()
+              renderTabByName(E.tab)
             )}
             <View style={{ height: 130 }} />
           </ScrollView>
@@ -205,7 +260,7 @@ export default function App() {
           </View>}
 
           {/* Quick Add FAB — accessible from all tabs */}
-          <Pressable style={ctx.s.fab} onPress={() => E.setQuickOpen(true)}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Quick Add" style={ctx.s.fab} onPress={() => E.openQuickAdd("")}>
             <LinearGradient colors={ctx.T.fabGrad as any} style={ctx.s.fabGrad}>
               <Plus size={20} color={ctx.T.fabText} />
               <Text style={ctx.s.fabText}>Quick Add</Text>
@@ -222,52 +277,110 @@ export default function App() {
           </View>
 
           {/* More menu sheet */}
-          <Modal visible={E.moreOpen} transparent animationType="fade" onRequestClose={() => E.setMoreOpen(false)}>
-            <View style={ctx.s.moreModalRoot}>
-              <Pressable style={ctx.s.scrim} onPress={() => E.setMoreOpen(false)} />
-              <View style={ctx.s.morePanel}>
-                <View style={ctx.s.herotop}>
-                  <Text style={ctx.s.modalTitle}>Menu</Text>
-                  <Pressable onPress={() => E.setMoreOpen(false)} hitSlop={10}><X size={18} color={ctx.T.muted} /></Pressable>
+          {Platform.OS === "web" ? (
+            <AdaptiveDialog
+              visible={E.moreOpen}
+              onClose={() => E.setMoreOpen(false)}
+              title="Menu"
+              subtitle={E.profile?.email}
+              ctx={ctx}
+              maxWidth={380}
+            >
+              <Pressable onPress={() => { E.setMoreOpen(false); E.setSubpage("Settings"); }} style={ctx.s.profileCard}>
+                <View style={ctx.s.profileAvatar}><Text style={{ color: ctx.T.mint, fontWeight: "700" }}>{E.profile?.fullName.slice(0, 1).toUpperCase()}</Text></View>
+                <View style={{ flex: 1 }}>
+                  <Text style={ctx.s.title}>{E.profile?.fullName}</Text>
+                  <Text style={ctx.s.meta}>{E.profile?.email}</Text>
                 </View>
-                <Pressable onPress={() => { E.setMoreOpen(false); E.setSubpage("Settings"); }} style={ctx.s.profileCard}>
-                  <View style={ctx.s.profileAvatar}><Text style={{ color: ctx.T.mint, fontWeight: "700" }}>{E.profile?.fullName.slice(0, 1).toUpperCase()}</Text></View>
+                <Text style={ctx.s.link}>Edit</Text>
+              </Pressable>
+              {MORE_ITEMS.map((item) => (
+                <Pressable key={item.title} style={ctx.s.moreRow} onPress={() => openMoreItem(item)}>
+                  <View style={ctx.s.moreIcon}><item.icon size={16} color={ctx.T.blue} /></View>
                   <View style={{ flex: 1 }}>
-                    <Text style={ctx.s.title}>{E.profile?.fullName}</Text>
-                    <Text style={ctx.s.meta}>{E.profile?.email}</Text>
+                    <Text style={ctx.s.title}>{item.title}</Text>
+                    <Text style={ctx.s.meta}>{item.desc}</Text>
                   </View>
-                  <Text style={ctx.s.link}>Edit</Text>
+                  <ChevronLeft size={15} color={ctx.T.faint} style={{ transform: [{ rotate: "180deg" }] }} />
                 </Pressable>
-                <ScrollView style={{ maxHeight: 340 }} showsVerticalScrollIndicator={false}>
-                  {MORE_ITEMS.map((item) => (
-                    <Pressable key={item.title} style={ctx.s.moreRow} onPress={() => openMoreItem(item)}>
-                      <View style={ctx.s.moreIcon}><item.icon size={16} color={ctx.T.blue} /></View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={ctx.s.title}>{item.title}</Text>
-                        <Text style={ctx.s.meta}>{item.desc}</Text>
-                      </View>
-                      <ChevronLeft size={15} color={ctx.T.faint} style={{ transform: [{ rotate: "180deg" }] }} />
-                    </Pressable>
-                  ))}
-                  <Pressable style={ctx.s.moreRow} onPress={() => { E.setMoreOpen(false); E.logout(); }}>
-                    <View style={ctx.s.moreIcon}><X size={16} color={ctx.T.coral} /></View>
-                    <Text style={{ ...ctx.s.title, color: ctx.T.coral, flex: 1 }}>Sign out</Text>
+              ))}
+              <Pressable style={ctx.s.moreRow} onPress={() => { E.setMoreOpen(false); E.logout(); }}>
+                <View style={ctx.s.moreIcon}><X size={16} color={ctx.T.coral} /></View>
+                <Text style={{ ...ctx.s.title, color: ctx.T.coral, flex: 1 }}>Sign out</Text>
+              </Pressable>
+            </AdaptiveDialog>
+          ) : (
+            <Modal visible={E.moreOpen} transparent animationType="fade" onRequestClose={() => E.setMoreOpen(false)}>
+              <View style={ctx.s.moreModalRoot}>
+                <Pressable style={ctx.s.scrim} onPress={() => E.setMoreOpen(false)} />
+                <View style={ctx.s.morePanel}>
+                  <View style={ctx.s.herotop}>
+                    <Text style={ctx.s.modalTitle}>Menu</Text>
+                    <Pressable onPress={() => E.setMoreOpen(false)} hitSlop={10}><X size={18} color={ctx.T.muted} /></Pressable>
+                  </View>
+                  <Pressable onPress={() => { E.setMoreOpen(false); E.setSubpage("Settings"); }} style={ctx.s.profileCard}>
+                    <View style={ctx.s.profileAvatar}><Text style={{ color: ctx.T.mint, fontWeight: "700" }}>{E.profile?.fullName.slice(0, 1).toUpperCase()}</Text></View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={ctx.s.title}>{E.profile?.fullName}</Text>
+                      <Text style={ctx.s.meta}>{E.profile?.email}</Text>
+                    </View>
+                    <Text style={ctx.s.link}>Edit</Text>
                   </Pressable>
-                </ScrollView>
+                  <ScrollView style={{ maxHeight: 340 }} showsVerticalScrollIndicator={false}>
+                    {MORE_ITEMS.map((item) => (
+                      <Pressable key={item.title} style={ctx.s.moreRow} onPress={() => openMoreItem(item)}>
+                        <View style={ctx.s.moreIcon}><item.icon size={16} color={ctx.T.blue} /></View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={ctx.s.title}>{item.title}</Text>
+                          <Text style={ctx.s.meta}>{item.desc}</Text>
+                        </View>
+                        <ChevronLeft size={15} color={ctx.T.faint} style={{ transform: [{ rotate: "180deg" }] }} />
+                      </Pressable>
+                    ))}
+                    <Pressable style={ctx.s.moreRow} onPress={() => { E.setMoreOpen(false); E.logout(); }}>
+                      <View style={ctx.s.moreIcon}><X size={16} color={ctx.T.coral} /></View>
+                      <Text style={{ ...ctx.s.title, color: ctx.T.coral, flex: 1 }}>Sign out</Text>
+                    </Pressable>
+                  </ScrollView>
+                </View>
               </View>
-            </View>
-          </Modal>
+            </Modal>
+          )}
 
-          {/* Quick Add modal */}
+          {/* Quick Add modal with live thought catching */}
           <QuickAddSheet E={E} ctx={ctx} />
+
+          {/* Startup SMS parsing trigger option (appears 1.5s after opening signed-in app) */}
+          <StartupSmsPrompt E={E} ctx={ctx} />
         </View>
       </SafeAreaView>
     </SafeAreaProvider>
   );
 }
 
-// ---------------- Quick Add bottom sheet ----------------
+// Preserves inactive SPA tab rendering state on web via content-visibility: hidden + inert
+function SpaWebView({ active, children }: { active: boolean; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.inert = !active;
+  }, [active]);
+  const DivTag = "div" as any;
+  return (
+    <DivTag
+      ref={ref}
+      className={active ? "fs-spa-view" : "fs-spa-view inactive"}
+      aria-hidden={active ? "false" : "true"}
+    >
+      {children}
+    </DivTag>
+  );
+}
+
+// ---------------- Quick Add bottom sheet (with User Thought Catcher) ----------------
 function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
+  const [thought, setThought] = useState("");
   const [kind, setKind] = useState<string>("Expense");
   const [name, setName] = useState("");
   const [amount, setAmount] = useState("");
@@ -278,6 +391,77 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
   const [destinationId, setDestinationId] = useState(E.accounts.find((a) => a.id !== sourceId)?.id || "");
   const [currency, setCurrency] = useState(E.currency);
   const [receivedAmount, setReceivedAmount] = useState("");
+  const [restoredDraft, setRestoredDraft] = useState(false);
+
+  const frequentThoughts = useMemo(() => buildFrequentThoughts(E.tx), [E.tx]);
+  const parsedThought = useMemo(() => parseUserThought(thought), [thought]);
+
+  // Apply seeded thought or restore saved draft whenever Quick Add opens
+  useEffect(() => {
+    if (!E.quickOpen) return;
+    if (E.quickThoughtSeed) {
+      applyThoughtText(E.quickThoughtSeed);
+      E.setQuickThoughtSeed("");
+      setRestoredDraft(false);
+      return;
+    }
+    let active = true;
+    void loadQuickAddDraft().then((draft) => {
+      if (!active || !draft) return;
+      if (draft.thought || draft.name || draft.amount) {
+        setThought(draft.thought);
+        setKind(draft.kind || "Expense");
+        setName(draft.name);
+        setAmount(draft.amount);
+        setCurrentValue(draft.currentValue);
+        setExtra(draft.extra);
+        setPriority(draft.priority || "Important");
+        setCurrency(draft.currency || E.currency);
+        setRestoredDraft(true);
+      }
+    });
+    return () => { active = false; };
+  }, [E.quickOpen, E.quickThoughtSeed]);
+
+  // Ensure default accounts stay in sync when accounts load
+  useEffect(() => {
+    if (!sourceId && E.accounts[0]?.id) {
+      setSourceId(E.accounts[0].id);
+      setDestinationId(E.accounts.find((a) => a.id !== E.accounts[0].id)?.id || "");
+    }
+  }, [E.accounts, sourceId]);
+
+  // Auto-save unsaved thoughts so accidental closes never lose user input
+  useEffect(() => {
+    if (!E.quickOpen) return;
+    const timer = setTimeout(() => {
+      void saveQuickAddDraft({ thought, kind, name, amount, currentValue, extra, priority, currency });
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [E.quickOpen, thought, kind, name, amount, currentValue, extra, priority, currency]);
+
+  const applyThoughtText = (text: string) => {
+    setThought(text);
+    const parsed = parseUserThought(text);
+    if (!parsed) return;
+    setKind(parsed.kind);
+    if (parsed.name) setName(parsed.name);
+    if (parsed.amount) setAmount(parsed.amount);
+    if (parsed.extra) setExtra(parsed.extra);
+    if (parsed.currency) setCurrency(parsed.currency);
+  };
+
+  const clearFields = () => {
+    setThought("");
+    setName("");
+    setAmount("");
+    setCurrentValue("");
+    setExtra("");
+    setReceivedAmount("");
+    setRestoredDraft(false);
+    void saveQuickAddDraft(null);
+  };
+
   const sourceAccount = E.accounts.find((account) => account.id === sourceId);
   const destinationAccount = E.accounts.find((account) => account.id === destinationId);
   const accountBasedKind = ["Expense", "Income", "Bill"].includes(kind);
@@ -285,9 +469,10 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
   const accountLabel = (account: (typeof E.accounts)[number]) => `${account.name} · ${account.currency} · ${account.id.slice(0, 6)}`;
   const KINDS = ["Expense", "Income", "Transfer", "Due", "Bill", "Goal", "Investment"];
   const CATS = ["Food & Dining", "Transport", "Shopping", "Bills", "Health", "Entertainment"];
-  const close = () => { E.setQuickOpen(false); setName(""); setAmount(""); setCurrentValue(""); setExtra(""); };
+  const close = () => { E.setQuickOpen(false); };
   const save = () => {
     E.quickAdd({ kind: kind as any, name, amount: Number(amount) || 0, currentValue: Number(currentValue) || undefined, extra, priority: priority as any, accountId: sourceId, toAccountId: destinationId, toAmount: Number(receivedAmount) || undefined, exchangeRate: sourceAccount && destinationAccount && destinationAccount.currency !== sourceAccount.currency && Number(receivedAmount) > 0 ? Number(receivedAmount) / Number(amount) : undefined, currency: amountCurrency });
+    clearFields();
     close();
   };
   const validAmount = Number.isFinite(Number(amount)) && Number(amount) > 0;
@@ -298,100 +483,138 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
       && (!transferNeedsReceivedAmount || (Number.isFinite(Number(receivedAmount)) && Number(receivedAmount) > 0))));
   const body = (
     <>
-      <View style={ctx.s.modalHandle} />
-      <View style={ctx.s.herotop}>
-        <View>
-          <Text style={ctx.s.modalTitle}>Quick add</Text>
-          <Text style={ctx.s.meta}>Capture it while it's on your mind</Text>
-        </View>
-        <Pressable onPress={close} hitSlop={10}><X color={ctx.T.muted} size={18} /></Pressable>
-      </View>
-      <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        <View style={ctx.s.kindGrid}>
-          {KINDS.map((k) => (
-          <Pressable key={k} onPress={() => { setKind(k); setExtra(""); setCurrency(E.currency); setReceivedAmount(""); }} style={[ctx.s.kindTile, kind === k && ctx.s.kindActive]}>
-              <Text style={{ color: kind === k ? ctx.T.mint : ctx.T.muted, fontSize: 9, fontWeight: "600" }}>{k}</Text>
+      <View style={{ marginBottom: 10, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: ctx.T.mint + "44", backgroundColor: ctx.T.mint + "10" }}>
+        <View style={[ctx.s.herotop, { marginBottom: 6 }]}>
+          <Text style={[ctx.s.meta, { color: ctx.T.mint, fontWeight: "700" }]}>⚡ Thought Catcher</Text>
+          {(restoredDraft || thought || name || amount) ? (
+            <Pressable accessibilityRole="button" onPress={clearFields}>
+              <Text style={ctx.s.link}>{restoredDraft ? "Draft restored · Clear" : "Clear"}</Text>
             </Pressable>
+          ) : null}
+        </View>
+        <TextInput
+          accessibilityLabel="Quick thought input"
+          value={thought}
+          onChangeText={applyThoughtText}
+          autoFocus={Platform.OS === "web"}
+          returnKeyType="done"
+          onSubmitEditing={() => { if (canSave) save(); }}
+          placeholder="Type naturally: “Coffee 180”, “Maya owes me 1500”, “Rent 18000 monthly”"
+          placeholderTextColor={ctx.T.faint}
+          style={[ctx.s.input, { marginBottom: parsedThought ? 6 : 0 }]}
+        />
+        {!!parsedThought && (
+          <Text style={ctx.s.meta}>
+            Detected: {parsedThought.kind}{parsedThought.extra ? ` · ${parsedThought.extra}` : ""}{parsedThought.amount ? ` · ${parsedThought.currency || amountCurrency} ${parsedThought.amount}` : ""}
+          </Text>
+        )}
+        {!!frequentThoughts.length && (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+            {frequentThoughts.map((chip) => (
+              <Pressable
+                key={chip.label}
+                accessibilityRole="button"
+                onPress={() => applyThoughtText(`${chip.name} ${chip.amount}`)}
+                style={{
+                  paddingHorizontal: 8,
+                  paddingVertical: 5,
+                  borderRadius: 8,
+                  borderWidth: 1,
+                  borderColor: ctx.T.edge,
+                  backgroundColor: ctx.T.glassTint,
+                }}
+              >
+                <Text style={{ color: ctx.T.text, fontSize: 10 }}>{chip.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+      </View>
+      <View style={ctx.s.kindGrid}>
+        {KINDS.map((k) => (
+          <Pressable key={k} onPress={() => { setKind(k); setExtra(""); setCurrency(E.currency); setReceivedAmount(""); }} style={[ctx.s.kindTile, kind === k && ctx.s.kindActive]}>
+            <Text style={{ color: kind === k ? ctx.T.mint : ctx.T.muted, fontSize: 9, fontWeight: "600" }}>{k}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <TextInput value={name} onChangeText={setName}
+        placeholder={kind === "Due" ? "Person or loan name" : kind === "Bill" ? "Bill name (e.g. Rent)" : kind === "Goal" ? "Goal name" : kind === "Investment" ? "Asset name" : "What was it for?"}
+        placeholderTextColor={ctx.T.faint} style={ctx.s.input} />
+      <View style={ctx.s.amountBox}>
+        <Text style={{ color: ctx.T.muted, fontSize: 13, fontWeight: "700" }}>{amountCurrency}</Text>
+        <TextInput value={amount} onChangeText={setAmount} placeholder="0" keyboardType="decimal-pad" placeholderTextColor={ctx.T.faint} style={ctx.s.amountInput} />
+      </View>
+      {accountBasedKind && <>
+        <Text style={[ctx.s.meta, { marginBottom: 5 }]}>Account</Text>
+        {!!E.accounts.length
+          ? <Chips ctx={ctx} options={E.accounts.map(accountLabel)} value={sourceAccount ? accountLabel(sourceAccount) : ""} onChange={(label) => { const account = E.accounts.find((item) => accountLabel(item) === label); setSourceId(account?.id || ""); if (account?.id === destinationId) setDestinationId(E.accounts.find((item) => item.id !== account.id)?.id || ""); }} />
+          : <Text style={ctx.s.meta}>Add an account before saving this item.</Text>}
+      </>}
+      {!accountBasedKind && <TextInput accessibilityLabel="Currency code" value={currency} onChangeText={(value) => setCurrency(value.toUpperCase().slice(0, 3))} autoCapitalize="characters" maxLength={3} placeholder="Currency code, e.g. USD" placeholderTextColor={ctx.T.faint} style={ctx.s.input} />}
+      {kind === "Investment" && <TextInput value={currentValue} onChangeText={setCurrentValue} placeholder="Current value (optional)" keyboardType="decimal-pad" placeholderTextColor={ctx.T.faint} style={ctx.s.input} />}
+      {kind === "Due" && (
+        <View style={ctx.s.kindGrid}>
+          {["I owe", "Owed to me"].map((x) => (
+            <Pressable key={x} onPress={() => setExtra(x)} style={[ctx.s.kindTile, extra === x && ctx.s.kindActive]}><Text style={ctx.s.meta}>{x}</Text></Pressable>
           ))}
         </View>
-        <TextInput value={name} onChangeText={setName}
-          placeholder={kind === "Due" ? "Person or loan name" : kind === "Bill" ? "Bill name (e.g. Rent)" : kind === "Goal" ? "Goal name" : kind === "Investment" ? "Asset name" : "What was it for?"}
-          placeholderTextColor={ctx.T.faint} style={ctx.s.input} />
-        <View style={ctx.s.amountBox}>
-          <Text style={{ color: ctx.T.muted, fontSize: 13, fontWeight: "700" }}>{amountCurrency}</Text>
-          <TextInput value={amount} onChangeText={setAmount} placeholder="0" keyboardType="decimal-pad" placeholderTextColor={ctx.T.faint} style={ctx.s.amountInput} />
+      )}
+      {(kind === "Expense" || kind === "Income") && (
+        <View style={ctx.s.kindGrid}>
+          {CATS.map((c) => (
+            <Pressable key={c} onPress={() => setExtra(c)} style={[ctx.s.kindTile, extra === c && ctx.s.kindActive]}><Text style={ctx.s.meta}>{c}</Text></Pressable>
+          ))}
         </View>
-        {accountBasedKind && <>
-          <Text style={[ctx.s.meta, { marginBottom: 5 }]}>Account</Text>
-          {!!E.accounts.length
-            ? <Chips ctx={ctx} options={E.accounts.map(accountLabel)} value={sourceAccount ? accountLabel(sourceAccount) : ""} onChange={(label) => { const account = E.accounts.find((item) => accountLabel(item) === label); setSourceId(account?.id || ""); if (account?.id === destinationId) setDestinationId(E.accounts.find((item) => item.id !== account.id)?.id || ""); }} />
-            : <Text style={ctx.s.meta}>Add an account before saving this item.</Text>}
+      )}
+      {kind === "Bill" && (
+        <View style={ctx.s.kindGrid}>
+          {["Weekly", "Monthly", "Quarterly", "Yearly"].map((f) => (
+            <Pressable key={f} onPress={() => setExtra(f)} style={[ctx.s.kindTile, extra === f && ctx.s.kindActive]}><Text style={ctx.s.meta}>{f}</Text></Pressable>
+          ))}
+        </View>
+      )}
+      {kind === "Investment" && (
+        <View style={ctx.s.kindGrid}>
+          {["Mutual fund", "Stocks", "Gold", "FD"].map((a) => (
+            <Pressable key={a} onPress={() => setExtra(a)} style={[ctx.s.kindTile, extra === a && ctx.s.kindActive]}><Text style={ctx.s.meta}>{a}</Text></Pressable>
+          ))}
+        </View>
+      )}
+      {kind === "Goal" && (
+        <View style={ctx.s.kindGrid}>
+          {["Essential", "Important", "Flexible"].map((p) => (
+            <Pressable key={p} onPress={() => setPriority(p)} style={[ctx.s.kindTile, priority === p && ctx.s.kindActive]}><Text style={ctx.s.meta}>{p}</Text></Pressable>
+          ))}
+        </View>
+      )}
+      {kind === "Transfer" && <>
+        <Text style={ctx.s.meta}>From account</Text>
+        <Chips ctx={ctx} options={E.accounts.map(accountLabel)} value={sourceAccount ? accountLabel(sourceAccount) : ""} onChange={(label) => { const id = E.accounts.find((a) => accountLabel(a) === label)?.id || ""; setSourceId(id); if (destinationId === id) setDestinationId(E.accounts.find((a) => a.id !== id)?.id || ""); }} />
+        <Text style={ctx.s.meta}>To account</Text>
+        <Chips ctx={ctx} options={E.accounts.filter((a) => a.id !== sourceId).map(accountLabel)} value={destinationAccount ? accountLabel(destinationAccount) : ""} onChange={(label) => setDestinationId(E.accounts.find((a) => a.id !== sourceId && accountLabel(a) === label)?.id || "")} />
+        {sourceAccount && destinationAccount && sourceAccount.currency !== destinationAccount.currency && <>
+          <View style={ctx.s.amountBox}><Text style={{ color: ctx.T.muted, fontSize: 13, fontWeight: "700" }}>{destinationAccount.currency}</Text><TextInput value={receivedAmount} onChangeText={setReceivedAmount} placeholder="Amount received" keyboardType="decimal-pad" placeholderTextColor={ctx.T.faint} style={ctx.s.amountInput} /></View>
+          {!!Number(receivedAmount) && !!Number(amount) && <Text style={ctx.s.meta}>Rate: 1 {sourceAccount.currency} = {(Number(receivedAmount) / Number(amount)).toFixed(6)} {destinationAccount.currency}</Text>}
         </>}
-        {!accountBasedKind && <TextInput accessibilityLabel="Currency code" value={currency} onChangeText={(value) => setCurrency(value.toUpperCase().slice(0, 3))} autoCapitalize="characters" maxLength={3} placeholder="Currency code, e.g. USD" placeholderTextColor={ctx.T.faint} style={ctx.s.input} />}
-        {kind === "Investment" && <TextInput value={currentValue} onChangeText={setCurrentValue} placeholder="Current value (optional)" keyboardType="decimal-pad" placeholderTextColor={ctx.T.faint} style={ctx.s.input} />}
-        {kind === "Due" && (
-          <View style={ctx.s.kindGrid}>
-            {["I owe", "Owed to me"].map((x) => (
-              <Pressable key={x} onPress={() => setExtra(x)} style={[ctx.s.kindTile, extra === x && ctx.s.kindActive]}><Text style={ctx.s.meta}>{x}</Text></Pressable>
-            ))}
-          </View>
-        )}
-        {(kind === "Expense" || kind === "Income") && (
-          <View style={ctx.s.kindGrid}>
-            {CATS.map((c) => (
-              <Pressable key={c} onPress={() => setExtra(c)} style={[ctx.s.kindTile, extra === c && ctx.s.kindActive]}><Text style={ctx.s.meta}>{c}</Text></Pressable>
-            ))}
-          </View>
-        )}
-        {kind === "Bill" && (
-          <View style={ctx.s.kindGrid}>
-            {["Weekly", "Monthly", "Quarterly", "Yearly"].map((f) => (
-              <Pressable key={f} onPress={() => setExtra(f)} style={[ctx.s.kindTile, extra === f && ctx.s.kindActive]}><Text style={ctx.s.meta}>{f}</Text></Pressable>
-            ))}
-          </View>
-        )}
-        {kind === "Investment" && (
-          <View style={ctx.s.kindGrid}>
-            {["Mutual fund", "Stocks", "Gold", "FD"].map((a) => (
-              <Pressable key={a} onPress={() => setExtra(a)} style={[ctx.s.kindTile, extra === a && ctx.s.kindActive]}><Text style={ctx.s.meta}>{a}</Text></Pressable>
-            ))}
-          </View>
-        )}
-        {kind === "Goal" && (
-          <View style={ctx.s.kindGrid}>
-            {["Essential", "Important", "Flexible"].map((p) => (
-              <Pressable key={p} onPress={() => setPriority(p)} style={[ctx.s.kindTile, priority === p && ctx.s.kindActive]}><Text style={ctx.s.meta}>{p}</Text></Pressable>
-            ))}
-          </View>
-        )}
-        {kind === "Transfer" && <>
-          <Text style={ctx.s.meta}>From account</Text>
-          <Chips ctx={ctx} options={E.accounts.map(accountLabel)} value={sourceAccount ? accountLabel(sourceAccount) : ""} onChange={(label) => { const id = E.accounts.find((a) => accountLabel(a) === label)?.id || ""; setSourceId(id); if (destinationId === id) setDestinationId(E.accounts.find((a) => a.id !== id)?.id || ""); }} />
-          <Text style={ctx.s.meta}>To account</Text>
-          <Chips ctx={ctx} options={E.accounts.filter((a) => a.id !== sourceId).map(accountLabel)} value={destinationAccount ? accountLabel(destinationAccount) : ""} onChange={(label) => setDestinationId(E.accounts.find((a) => a.id !== sourceId && accountLabel(a) === label)?.id || "")} />
-          {sourceAccount && destinationAccount && sourceAccount.currency !== destinationAccount.currency && <>
-            <View style={ctx.s.amountBox}><Text style={{ color: ctx.T.muted, fontSize: 13, fontWeight: "700" }}>{destinationAccount.currency}</Text><TextInput value={receivedAmount} onChangeText={setReceivedAmount} placeholder="Amount received" keyboardType="decimal-pad" placeholderTextColor={ctx.T.faint} style={ctx.s.amountInput} /></View>
-            {!!Number(receivedAmount) && !!Number(amount) && <Text style={ctx.s.meta}>Rate: 1 {sourceAccount.currency} = {(Number(receivedAmount) / Number(amount)).toFixed(6)} {destinationAccount.currency}</Text>}
-          </>}
-        </>}
-        {(kind === "Expense" || kind === "Income" || kind === "Transfer") && <Pressable onPress={() => { E.setQuickOpen(false); E.setSubpage("Add transaction"); }} style={{ paddingVertical: 10 }}><Text style={ctx.s.link}>Add date, note, and other details</Text></Pressable>}
-        <Pressable accessibilityRole="button" style={[ctx.s.save, !canSave ? { opacity: 0.55 } : null]} disabled={!canSave} onPress={save}>
-          <Text style={ctx.s.saveText}>Save {kind.toLowerCase()}</Text>
-          <Plus size={16} color={ctx.T.primaryBtnText} />
-        </Pressable>
-        <View style={{ height: 16 }} />
-      </ScrollView>
+      </>}
+      {(kind === "Expense" || kind === "Income" || kind === "Transfer") && <Pressable onPress={() => { E.setQuickOpen(false); E.setSubpage("Add transaction"); }} style={{ paddingVertical: 10 }}><Text style={ctx.s.link}>Add date, note, and other details</Text></Pressable>}
+      <Pressable accessibilityRole="button" style={[ctx.s.save, !canSave ? { opacity: 0.55 } : null]} disabled={!canSave} onPress={save}>
+        <Text style={ctx.s.saveText}>Save {kind.toLowerCase()}</Text>
+        <Plus size={16} color={ctx.T.primaryBtnText} />
+      </Pressable>
+      <View style={{ height: 12 }} />
     </>
   );
   return (
-    <Modal visible={E.quickOpen} transparent animationType="slide" onRequestClose={close}>
-      <View style={ctx.s.modalRoot}>
-        <Pressable style={ctx.s.scrim} onPress={close} />
-        {Platform.OS === "android"
-          ? <View style={ctx.s.modal}>{body}</View>
-          : <BlurView intensity={ctx.T.sheetBlurIntensity} tint={ctx.T.name as any} style={ctx.s.modal}>{body}</BlurView>}
-      </View>
-    </Modal>
+    <AdaptiveDialog
+      visible={E.quickOpen}
+      onClose={close}
+      title="Quick add"
+      subtitle="Capture it while it's on your mind"
+      ctx={ctx}
+    >
+      {body}
+    </AdaptiveDialog>
   );
 }
 

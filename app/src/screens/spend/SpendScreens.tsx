@@ -4,13 +4,14 @@
 // Edit Transaction · Add Transaction · Accounts · Categories
 // ============================================================
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Image, Pressable, Text, TextInput, View } from "react-native";
+import { Alert, Image, Platform, Pressable, Text, TextInput, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, ChevronRight, CreditCard, Landmark, Pencil, Plus, Search, ShieldCheck, Tags, Trash2, Wallet } from "lucide-react-native";
+import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, ChevronRight, CreditCard, Landmark, Pencil, Plus, Search, ShieldCheck, Sparkles, Tags, Trash2, Wallet } from "lucide-react-native";
 import { ScreenProps } from "../types";
 import { AmountField, Badge, Bar, Chips, EmptyState, Field, Glass, Header, PrimaryButton, Row, Section } from "../../components/glass/primitives";
 import { Tx } from "../../lib/engine";
 import * as rest from "../../lib/restClient";
+import { buildFrequentThoughts } from "../../lib/thoughtCatcher";
 
 const CATS = ["Food & Dining", "Transport", "Shopping", "Bills", "Health", "Entertainment", "Education", "Travel", "Salary", "Side income", "Transfer", "Other"];
 
@@ -54,9 +55,48 @@ export function SpendTab({ E, ctx }: ScreenProps) {
     setExpandedCurrency(open ? E.currency : null);
     setExpandedAccountId(null);
   };
+  const frequentThoughts = useMemo(() => buildFrequentThoughts(E.tx), [E.tx]);
   return (
     <>
       <Header ctx={ctx} title={first ? `Good morning, ${first}` : "Your finances"} sub={`Your money at a glance · ${monthName}`} />
+      <Glass ctx={ctx} style={{ marginBottom: 12, paddingVertical: 10, paddingHorizontal: 13 }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Quick thought catcher: capture an expense, income, due, or bill"
+          onPress={() => E.openQuickAdd("")}
+          style={{ flexDirection: "row", alignItems: "center", gap: 10 }}
+        >
+          <View style={[ctx.s.rowIcon, { width: 30, height: 30, borderRadius: 10, backgroundColor: ctx.T.mint + "20" }]}>
+            <Sparkles size={14} color={ctx.T.mint} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={ctx.s.title}>Catch a financial thought…</Text>
+            <Text style={ctx.s.meta}>Type &ldquo;Coffee 180&rdquo; or &ldquo;Maya owes me 1500&rdquo;</Text>
+          </View>
+          {Platform.OS === "web" && <Badge ctx={ctx} label="Alt+N" color={ctx.T.violet} />}
+        </Pressable>
+        {!!frequentThoughts.length && (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 9 }}>
+            {frequentThoughts.map((chip) => (
+              <Pressable
+                key={chip.label}
+                accessibilityRole="button"
+                onPress={() => E.openQuickAdd(`${chip.name} ${chip.amount}`)}
+                style={{
+                  paddingHorizontal: 9,
+                  paddingVertical: 5,
+                  borderRadius: 9,
+                  borderWidth: 1,
+                  borderColor: ctx.T.edge,
+                  backgroundColor: ctx.T.glassTint,
+                }}
+              >
+                <Text style={{ color: ctx.T.mint, fontSize: 10, fontWeight: "600" }}>+ {chip.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+      </Glass>
       <LinearGradient colors={ctx.T.heroGrad} style={ctx.s.hero}>
         <View style={ctx.s.herotop}>
         <Text style={ctx.s.meta}>Available balance by currency</Text>

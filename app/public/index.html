@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#080D18" />
+    <title>Finance Copilot — FinSight</title>
+    <style id="expo-reset">
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background-color: #080D18;
+        color: #F4F7FC;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      body {
+        overflow: hidden;
+      }
+      #root {
+        display: flex;
+        height: 100%;
+        flex: 1;
+      }
+    </style>
+    <style id="finsight-modern-web">
+      /* Initial instant-paint preloader before JS hydrates */
+      .fs-boot-shell {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        width: 100%;
+        height: 100%;
+        background:
+          radial-gradient(circle at 85% 8%, rgba(99, 115, 255, 0.24), transparent 42%),
+          radial-gradient(circle at 12% 45%, rgba(38, 207, 170, 0.16), transparent 42%),
+          #080D18;
+      }
+      .fs-boot-mark {
+        width: 44px;
+        height: 44px;
+        border-radius: 14px;
+        border: 1px solid rgba(120, 229, 193, 0.35);
+        background: rgba(120, 229, 193, 0.14);
+        display: grid;
+        place-items: center;
+        color: #78E5C1;
+        font-weight: 700;
+        font-size: 18px;
+      }
+      .fs-boot-title {
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        color: #F4F7FC;
+      }
+      .fs-boot-sub {
+        font-size: 12px;
+        color: #8B98AE;
+      }
+
+      /* Natural interactions & accessible focus rings */
+      :where(button, [role="button"], a, input, textarea, select, [tabindex]):focus-visible {
+        outline: 2px solid CanvasText;
+        outline-offset: 3px;
+      }
+      :where(button.fs-btn, [role="button"].fs-btn) {
+        transition: box-shadow 150ms ease-out, scale 150ms ease-out, opacity 150ms ease-out;
+      }
+      @media (hover: hover) {
+        :where(button.fs-btn, [role="button"].fs-btn):hover {
+          box-shadow: 0 4px 16px rgb(0 0 0 / 0.22);
+        }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        :where(button.fs-btn, [role="button"].fs-btn):active {
+          scale: 0.97;
+        }
+      }
+
+      /* Native top-layer <dialog> with scroll containment & @starting-style transitions */
+      dialog.fs-dialog {
+        margin: auto;
+        padding: 0;
+        border: 1px solid rgba(225, 237, 255, 0.2);
+        border-radius: 24px;
+        width: min(500px, calc(100vw - 24px));
+        max-height: min(88dvh, 760px);
+        color: inherit;
+        background: rgba(15, 22, 37, 0.96);
+        backdrop-filter: blur(22px);
+        box-shadow: 0 24px 64px rgba(1, 4, 10, 0.55);
+        opacity: 0;
+        transition-property: opacity, transform, display, overlay;
+        transition-duration: 0.24s;
+        transition-timing-function: ease-out;
+        transition-behavior: allow-discrete;
+      }
+      dialog.fs-dialog[data-theme="light"] {
+        background: rgba(255, 255, 255, 0.94);
+        border-color: rgba(20, 26, 38, 0.14);
+        color: #141A26;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        dialog.fs-dialog {
+          transform: translateY(12px) scale(0.96);
+        }
+      }
+      dialog.fs-dialog:modal {
+        overscroll-behavior: contain;
+      }
+      dialog.fs-dialog::backdrop {
+        overflow: hidden;
+        overscroll-behavior: contain;
+        background-color: rgba(2, 5, 12, 0);
+        transition-property: background-color, display, overlay;
+        transition-duration: 0.24s;
+        transition-timing-function: ease-out;
+        transition-behavior: allow-discrete;
+      }
+      dialog.fs-dialog[open]:where(:not([data-closing])) {
+        opacity: 1;
+        @starting-style {
+          opacity: 0;
+        }
+        @media (prefers-reduced-motion: no-preference) {
+          transform: translateY(0) scale(1);
+          @starting-style {
+            transform: translateY(12px) scale(0.96);
+          }
+        }
+      }
+      dialog.fs-dialog[open]:where(:not([data-closing]))::backdrop {
+        background-color: rgba(2, 5, 12, 0.62);
+        backdrop-filter: blur(4px);
+        @starting-style {
+          background-color: rgba(2, 5, 12, 0);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        dialog.fs-dialog,
+        dialog.fs-dialog::backdrop {
+          transition-duration: 0.1s;
+        }
+      }
+
+      /* Faster SPA tab view caching via content-visibility: hidden */
+      .fs-spa-view {
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+      }
+      .fs-spa-view.inactive {
+        content-visibility: hidden;
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      @supports not (content-visibility: hidden) {
+        .fs-spa-view.inactive {
+          display: none;
+        }
+      }
+
+      /* Off-screen list item rendering optimization */
+      .fs-offscreen-row {
+        content-visibility: auto;
+        contain-intrinsic-block-size: auto 64px;
+      }
+
+      /* Accessible native <progress> spinner */
+      @property --arc-start {
+        syntax: "<angle>";
+        inherits: false;
+        initial-value: 0deg;
+      }
+      @property --arc-end {
+        syntax: "<angle>";
+        inherits: false;
+        initial-value: 158deg;
+      }
+      @property --progress-dash-animation {
+        syntax: "*";
+        inherits: false;
+        initial-value: , fs-progress-dash 2.6s ease-in-out infinite;
+      }
+      progress.fs-spinner:indeterminate::-webkit-progress-bar,
+      progress.fs-spinner:indeterminate::-webkit-progress-value,
+      progress.fs-spinner:indeterminate::-moz-progress-bar {
+        display: none;
+        background: none;
+      }
+      progress.fs-spinner:indeterminate {
+        --_from: calc(90deg + var(--arc-start, 0deg));
+        --_to: calc(90deg + var(--arc-end, 158deg));
+        --size: 28px;
+        --thickness: 2.5px;
+        --spinner-color: #78E5C1;
+        --track-color: rgba(225, 237, 255, 0.14);
+        --spinner-duration: 1.3s;
+        --_used-spinner-duration: var(--spinner-duration);
+        position: relative;
+        width: var(--size);
+        height: var(--size);
+        border-radius: 50%;
+        appearance: none;
+        background:
+          conic-gradient(
+            from var(--_from),
+            var(--spinner-color) calc(var(--_to) - var(--_from)),
+            transparent 0
+          )
+          var(--track-color);
+        animation:
+          fs-progress-spin var(--_used-spinner-duration) linear infinite
+          var(--progress-dash-animation, );
+      }
+      @supports (background-clip: border-area) {
+        progress.fs-spinner:indeterminate {
+          background-clip: border-area;
+          border: var(--thickness) solid transparent;
+          background-origin: border-box;
+        }
+      }
+      @supports not (background-clip: border-area) {
+        progress.fs-spinner:indeterminate {
+          --clip-boundary: calc(100% - var(--thickness));
+          mask-image: radial-gradient(
+            farthest-side,
+            transparent var(--clip-boundary),
+            black var(--clip-boundary)
+          );
+          border: 0;
+        }
+      }
+      @media (forced-colors: active) {
+        progress.fs-spinner:indeterminate {
+          forced-color-adjust: none;
+          --spinner-color: CanvasText;
+          --track-color: Canvas;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        progress.fs-spinner:indeterminate {
+          --_used-spinner-duration: 6s;
+          --progress-dash-animation: ;
+          --arc-end: 158deg;
+        }
+      }
+      @keyframes fs-progress-spin {
+        to { rotate: 1turn; }
+      }
+      @keyframes fs-progress-dash {
+        from { --arc-start: 0deg; --arc-end: 10deg; }
+        50% { --arc-start: 100deg; --arc-end: 350deg; }
+        to { --arc-start: 360deg; --arc-end: 370deg; }
+      }
+    </style>
+  </head>
+
+  <body>
+    <noscript>
+      You need to enable JavaScript to run Finance Copilot.
+    </noscript>
+    <div id="root">
+      <div class="fs-boot-shell" aria-live="polite">
+        <div class="fs-boot-mark" aria-hidden="true">F</div>
+        <div class="fs-boot-title">Finance Copilot</div>
+        <div class="fs-boot-sub">Preloading your workspace…</div>
+      </div>
+    </div>
+  </body>
+</html>
