@@ -51,11 +51,12 @@ jobs:
             echo "Missing GitHub Actions secret EXPO_PUBLIC_API_URL. Set it to https://finsight-slbp.onrender.com."
             exit 1
           fi
-          normalized_url="${EXPO_PUBLIC_API_URL%/}"
-          if [ "$normalized_url" != "https://finsight-slbp.onrender.com" ]; then
-            echo "EXPO_PUBLIC_API_URL must be https://finsight-slbp.onrender.com (an optional trailing slash is allowed)."
+          normalized_url="$(printf '%s' "$EXPO_PUBLIC_API_URL" | xargs)"
+          parsed_url="$(node -e 'try { const u = new URL(process.argv[1]); if (u.protocol !== "https:" || u.hostname !== "finsight-slbp.onrender.com" || u.username || u.password || u.search || u.hash || !["", "/", "/api", "/api/"].includes(u.pathname)) process.exit(1); process.stdout.write("https://finsight-slbp.onrender.com"); } catch { process.exit(1); }' "$normalized_url")" || {
+            echo "EXPO_PUBLIC_API_URL must be the HTTPS FinSight backend URL, optionally ending in /api."
             exit 1
-          fi
+          }
+          echo "EXPO_PUBLIC_API_URL=$parsed_url" >> "$GITHUB_ENV"
 
       - name: Prepare Android signing keystore
         working-directory: app/android/app
@@ -87,7 +88,6 @@ jobs:
         working-directory: app/android
         env:
           NODE_ENV: production
-          EXPO_PUBLIC_API_URL: ${{ secrets.EXPO_PUBLIC_API_URL }}
           EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL || secrets.EXPO_PUBLIC_SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_ANON_KEY || secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
         run: |
