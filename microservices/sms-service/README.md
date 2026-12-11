@@ -6,9 +6,11 @@ permissions, and the complete request flow, see the
 [SMS import guide](../../docs/sms-import.md).
 
 Run it from this directory with `uvicorn app.main:app --host 0.0.0.0 --port
-8000` after installing `requirements.txt` and configuring `app/.env` from
-`env.example`.
+${PORT:-8000}` after installing `requirements.txt` and configuring `.env` from
+`env.example`. Deployment platforms can provide `PORT` automatically.
 
 If an existing launcher uses `uvicorn server:app`, `server.py` is provided as a
 compatibility entry point. In either case, start Uvicorn from this directory so
-the `app` package can be imported.
+the `app` package can be imported. Set `JWT_SECRET`, `SUPABASE_URL`,
+`SUPABASE_SECRET_KEY`, and `GROQ_API_KEY` in this service's environment. The
+JWT secret must exactly match the backend's value.

@@ -1,14 +1,33 @@
-const { SMS_SERVICE_URL } = require("../core/config");
+const { SMS_SERVICE_URL, SMS_SERVICE_TIMEOUT_MS } = require("../core/config");
+
+const HEALTH_TIMEOUT_MS = 5000;
+
+function serviceUrl(path) {
+  return new URL(path.replace(/^\/+/, ""), `${SMS_SERVICE_URL}/`).toString();
+}
+
+async function checkSmsService() {
+  try {
+    const response = await fetch(serviceUrl("health"), {
+      method: "GET",
+      signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
 
 async function forwardSms(path, payload, authorization) {
   try {
-    const response = await fetch(SMS_SERVICE_URL + path, {
+    const response = await fetch(serviceUrl(path), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: authorization,
       },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(SMS_SERVICE_TIMEOUT_MS),
     });
     const responseBody = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -17,10 +36,16 @@ async function forwardSms(path, payload, authorization) {
     return { status: response.status, body: responseBody };
   } catch (error) {
     const code = error?.cause?.code || error?.code || error?.name || "unknown";
-    console.error("[sms-service] Could not reach " + SMS_SERVICE_URL + ": " + code);
+    console.error("[sms-service] Request failed: " + code);
+    if (error?.name === "TimeoutError" || error?.name === "AbortError") {
+      return {
+        status: 504,
+        body: { error: "SMS processing timed out. Check SMS_SERVICE_URL and SMS_SERVICE_TIMEOUT_MS." },
+      };
+    }
     return {
       status: 503,
-      body: { error: "SMS processing service is unavailable. Start the Python SMS service and check SMS_SERVICE_URL." },
+      body: { error: "SMS processing service is unavailable. Check SMS_SERVICE_URL and the SMS service deployment." },
     };
   }
 }
@@ -28,4 +53,4 @@ async function forwardSms(path, payload, authorization) {
 const forwardSmsPreview = (messages, authorization) => forwardSms("/api/sms/preview", { messages }, authorization);
 const forwardSmsCommit = (transactions, authorization) => forwardSms("/api/sms/commit", { transactions }, authorization);
 
-module.exports = { forwardSmsPreview, forwardSmsCommit };
+module.exports = { forwardSmsPreview, forwardSmsCommit, checkSmsService };

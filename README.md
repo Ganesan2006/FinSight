@@ -40,7 +40,10 @@ npm run dev        # Watch mode
 ```
 
 Configure `backend/.env` (copy from `backend/.env.example`). Set `SUPABASE_URL`,
-`SUPABASE_SECRET_KEY`, and `JWT_SECRET`.
+`SUPABASE_SECRET_KEY`, and `JWT_SECRET`. For local development,
+`SMS_SERVICE_URL` defaults to `http://127.0.0.1:8000`; in production set it to the
+separately deployed SMS service base URL. The app should use the backend URL as
+`EXPO_PUBLIC_API_URL`; it should never call the SMS service directly.
 
 ### 3. SMS Microservice (`microservices/sms-service/`)
 ```sh
@@ -48,8 +51,8 @@ cd microservices/sms-service
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp env.example app/.env
-uvicorn app.main:app --host 0.0.0.0 --port 8000
+cp env.example .env
+uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}"
 ```
 
 ---
@@ -86,13 +89,13 @@ on Android. The app requests `READ_SMS` at that point, reads up to 100 inbox
 messages, and posts them to the authenticated Node API. The API forwards them
 to the Python parser service.
 
-Set `GROQ_API_KEY` in `microservices/sms-service/app/.env`. Configure `SUPABASE_URL`
-and the server-only `SUPABASE_SECRET_KEY` in `backend/.env` (copy
-`backend/.env.example` first). Use a Supabase secret key (`sb_secret_...`) or
-the legacy `service_role` key, never a publishable key. The SMS service reads
-these database credentials from `backend/.env` when they are not set in
-`microservices/sms-service/app/.env`. Set `SMS_SERVICE_URL` in `backend/.env` if the
-Python service is not available at `http://127.0.0.1:8000` from the Node API.
+Set `GROQ_API_KEY` in `microservices/sms-service/.env`. Configure
+`SUPABASE_URL`, the server-only `SUPABASE_SECRET_KEY`, and `JWT_SECRET` in each
+service's environment; the backend and SMS service must use the same JWT
+secret. Use a Supabase secret key (`sb_secret_...`) or the legacy
+`service_role` key, never a publishable key. In deployment, set
+`SMS_SERVICE_URL` in the backend environment to the SMS service's reachable
+base URL. Verify the connection with `GET /api/health/sms` on the backend.
 
 The service verifies the signed-in app JWT and returns parsed candidates for
 review. The user can edit candidates and choose an account before committing;

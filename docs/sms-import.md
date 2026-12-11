@@ -28,20 +28,32 @@ expose SMS inbox access; use manual entry or CSV import there.
 
 ## Configure and run
 
-Set `SMS_SERVICE_URL` in `backend/.env` if the parser is not reachable at
-`http://127.0.0.1:8000`. Set the Groq key in
-`microservices/sms-service/app/.env`; keep it server-side.
+The app calls only the backend. The backend calls the parser using
+`SMS_SERVICE_URL`, so the backend and parser can run on separate hosts. In
+production, set `SMS_SERVICE_URL` in the backend environment to the parser's
+base URL (for example, `https://sms.example.com`, without `/api`). The backend
+requires this value in production; it must be reachable from the backend host.
+Do not put the parser URL or server keys in the mobile app environment.
+
+For separate deployments, configure the SMS service with `GROQ_API_KEY`,
+`SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and `JWT_SECRET`. Set `JWT_SECRET` to the
+same value in the backend and SMS service. Set the backend's `EXPO_PUBLIC_API_URL`
+on the app build to the backend's public base URL. The SMS service itself does
+not need to be reachable from the mobile app.
 
 ```sh
 cd microservices/sms-service
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp env.example app/.env
-# Add GROQ_API_KEY to app/.env before starting the service.
-uvicorn app.main:app --host 0.0.0.0 --port 8000
+cp env.example .env
+# Fill in the SMS service environment values before starting it.
+uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}"
 ```
 
-The SMS service reads `JWT_SECRET`, `SUPABASE_URL`, and
-`SUPABASE_SECRET_KEY` from `backend/.env` when they are not set in
-`microservices/sms-service/app/.env`. The two services must use the same JWT secret.
+After deployment, verify the SMS service at `https://<sms-service-host>/health`,
+then verify the backend-to-service connection at
+`https://<backend-host>/api/health/sms`. The latter returns HTTP 200 when the
+parser is reachable and HTTP 503 otherwise. The backend accepts an optional
+`SMS_SERVICE_TIMEOUT_MS` value from 1000 to 300000 milliseconds; its default is
+120000 milliseconds.
