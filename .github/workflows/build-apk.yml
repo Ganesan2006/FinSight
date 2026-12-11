@@ -12,6 +12,8 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -91,14 +93,15 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
 
-      - name: Verify APK output
+      - name: Verify APK outputs
         run: |
-          ls -lh app/android/app/build/outputs/apk/release/app-release.apk
+          find app/android/app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print -exec ls -lh {} \;
 
-      - name: Upload Production APK Artifact
-        uses: actions/upload-artifact@v4
+      - name: Publish directly downloadable APK files
+        uses: softprops/action-gh-release@v2
         with:
-          name: fin-sight-production-apk
-          path: app/android/app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: error
-          retention-days: 30
+          tag_name: android-build-${{ github.run_number }}
+          name: FinSight Android build ${{ github.run_number }}
+          draft: false
+          prerelease: true
+          files: app/android/app/build/outputs/apk/release/*.apk

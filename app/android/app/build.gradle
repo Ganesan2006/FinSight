@@ -117,6 +117,16 @@ android {
         versionCode 1
         versionName "1.0.0"
     }
+    // Publish one installable APK per Android CPU architecture. A universal APK
+    // packages every native React Native/Hermes library and is much larger.
+    splits {
+        abi {
+            enable true
+            reset()
+            include "arm64-v8a", "armeabi-v7a"
+            universalApk false
+        }
+    }
     signingConfigs {
         debug {
             storeFile file('debug.keystore')
