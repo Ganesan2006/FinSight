@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -10,6 +11,28 @@ from supabase import Client
 from app.groq_parser import parse_financial_sms
 from app.prefilter import fast_prefilter
 from app.schemas import SmsMessage
+
+_preview_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_PREVIEW_CACHE_TTL_SECONDS = 600
+
+
+def _cached_preview(key: str) -> dict[str, Any] | None:
+    now = time.monotonic()
+    cached = _preview_cache.get(key)
+    if cached and cached[0] > now:
+        return cached[1]
+    _preview_cache.pop(key, None)
+    return None
+
+
+def _store_preview(key: str, value: dict[str, Any]) -> None:
+    now = time.monotonic()
+    if len(_preview_cache) > 2000:
+        for stale_key, (expires_at, _) in list(_preview_cache.items()):
+            if expires_at <= now:
+                _preview_cache.pop(stale_key, None)
+    if len(_preview_cache) < 5000:
+        _preview_cache[key] = (now + _PREVIEW_CACHE_TTL_SECONDS, value)
 
 
 def compute_sms_fingerprint(user_id: str, message: SmsMessage) -> str:
@@ -26,6 +49,7 @@ async def preview_single_sms(
 ) -> dict[str, Any]:
     """Regex-filter and parse a message for review; this function never writes finance data."""
     digest = compute_sms_fingerprint(user_id, message)
+    cache_key = f"{user_id}:{digest}"
 
     # Only likely completed transactions reach either the database duplicate check or the LLM.
     should_ignore, reason = fast_prefilter(message.body, message.sender)
@@ -43,6 +67,10 @@ async def preview_single_sms(
     if existing_tx.data:
         return {"status": "duplicate", "fingerprint": digest}
 
+    cached = _cached_preview(cache_key)
+    if cached is not None:
+        return cached
+
     message_tz = timezone(timedelta(minutes=message.timezone_offset_minutes))
     message_dt = datetime.fromtimestamp(message.timestamp / 1000, message_tz)
     extracted = await parse_financial_sms(
@@ -53,14 +81,18 @@ async def preview_single_sms(
     )
 
     if not extracted.is_financial or extracted.domain == "NON_FINANCIAL" or not extracted.amount or extracted.amount <= 0:
-        return {"status": "ignored", "reason": "not_financial_or_zero_amount", "fingerprint": digest}
+        result = {"status": "ignored", "reason": "not_financial_or_zero_amount", "fingerprint": digest}
+        _store_preview(cache_key, result)
+        return result
     if extracted.transaction_type not in ("DEBIT", "CREDIT", "REFUND"):
-        return {"status": "ignored", "reason": "not_a_classified_completed_transaction", "fingerprint": digest}
+        result = {"status": "ignored", "reason": "not_a_classified_completed_transaction", "fingerprint": digest}
+        _store_preview(cache_key, result)
+        return result
 
     tx_type = "income" if extracted.transaction_type in ("CREDIT", "REFUND") else "expense"
     mask_digits = re.sub(r"\D", "", str(extracted.account_mask or ""))
     safe_mask = mask_digits[-4:] if len(mask_digits) >= 4 else None
-    return {
+    result = {
         "status": "candidate",
         "candidate": {
             "fingerprint": digest,
@@ -75,3 +107,5 @@ async def preview_single_sms(
             "instrument_type": extracted.instrument_type or "bank",
         },
     }
+    _store_preview(cache_key, result)
+    return result

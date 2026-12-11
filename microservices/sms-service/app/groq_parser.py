@@ -3,9 +3,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
+import time
 from typing import Any, Optional
 from groq import AsyncGroq, RateLimitError
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from app.config import get_groq_api_key, get_groq_model
 from app.schemas import ExtractedFinancialEntity
@@ -13,6 +14,32 @@ from app.schemas import ExtractedFinancialEntity
 logger = logging.getLogger(__name__)
 
 _groq_client: AsyncGroq | None = None
+_groq_queue = asyncio.Lock()
+_next_request_at = 0.0
+
+
+class GroqTemporarilyUnavailable(Exception):
+    """The request was throttled or failed transiently and can be retried later."""
+
+
+def _retry_after_seconds(exc: RateLimitError) -> float | None:
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", {}) or {}
+    value = headers.get("retry-after") or headers.get("Retry-After")
+    if value:
+        try:
+            return max(0.0, float(value))
+        except (TypeError, ValueError):
+            pass
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        for key in ("retry_after", "retry_after_seconds"):
+            try:
+                if body.get(key) is not None:
+                    return max(0.0, float(body[key]))
+            except (TypeError, ValueError):
+                pass
+    return None
 
 
 def get_client() -> AsyncGroq:
@@ -60,24 +87,42 @@ Rules:
 """
 
 
-@retry(
-    retry=retry_if_exception_type(RateLimitError),
-    wait=wait_exponential(multiplier=1, min=1, max=10),
-    stop=stop_after_attempt(3),
-    reraise=True,
-)
 async def _call_groq_with_retry(client: AsyncGroq, model: str, user_prompt: str):
-    return await client.chat.completions.create(
-        model=model,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user_prompt},
-        ],
-        temperature=0.0,
-        response_format={"type": "json_object"},
-        max_tokens=1024,
-        timeout=25.0,
-    )
+    global _next_request_at
+    # One process-wide queue prevents a 100-message preview from bursting Groq.
+    # A two-second spacing is a conservative 30 requests/minute ceiling.
+    async with _groq_queue:
+        for attempt in range(4):
+            delay = max(0.0, _next_request_at - time.monotonic())
+            if delay:
+                await asyncio.sleep(delay)
+            try:
+                result = await client.chat.completions.create(
+                    model=model,
+                    messages=[
+                        {"role": "system", "content": SYSTEM_PROMPT},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    temperature=0.0,
+                    response_format={"type": "json_object"},
+                    max_tokens=512,
+                    timeout=25.0,
+                )
+                _next_request_at = time.monotonic() + 2.0
+                return result
+            except RateLimitError as exc:
+                retry_after = _retry_after_seconds(exc)
+                if attempt >= 3:
+                    raise GroqTemporarilyUnavailable("Groq rate limit is still active; retry the SMS preview shortly.") from exc
+                backoff = retry_after if retry_after is not None else min(30.0, 2.0 ** attempt)
+                # Jitter avoids clients/workers retrying together after a shared cooldown.
+                delay = min(120.0, backoff + random.uniform(0.1, 0.8))
+                _next_request_at = max(_next_request_at, time.monotonic() + delay)
+                logger.warning("Groq rate limited a request; retrying after %.1f seconds (attempt %d/4)", delay, attempt + 1)
+            except Exception as exc:
+                logger.warning("Groq request failed transiently: %s", type(exc).__name__)
+                raise GroqTemporarilyUnavailable("The SMS parser is temporarily unavailable; retry this preview shortly.") from exc
+    raise GroqTemporarilyUnavailable("The SMS parser is temporarily unavailable; retry this preview shortly.")
 
 
 async def parse_financial_sms(
@@ -97,6 +142,17 @@ async def parse_financial_sms(
 
     try:
         completion = await _call_groq_with_retry(client, model, user_prompt)
+        usage = getattr(completion, "usage", None)
+        prompt_tokens = getattr(usage, "prompt_tokens", None)
+        details = getattr(usage, "prompt_tokens_details", None)
+        cached_tokens = getattr(details, "cached_tokens", 0) or 0
+        if prompt_tokens is not None:
+            logger.info(
+                "Groq prompt usage model=%s prompt_tokens=%s cached_tokens=%s",
+                model,
+                prompt_tokens,
+                cached_tokens,
+            )
         content = completion.choices[0].message.content or "{}"
         data = json.loads(content)
 
@@ -105,6 +161,8 @@ async def parse_financial_sms(
             data["domain"] = "BILL_PAYMENT"
 
         return ExtractedFinancialEntity(**data)
+    except GroqTemporarilyUnavailable:
+        raise
     except Exception as exc:
         logger.warning("Groq parsing failed or produced invalid JSON: %s", exc)
         return ExtractedFinancialEntity(

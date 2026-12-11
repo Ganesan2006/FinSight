@@ -57,3 +57,24 @@ then verify the backend-to-service connection at
 parser is reachable and HTTP 503 otherwise. The backend accepts an optional
 `SMS_SERVICE_TIMEOUT_MS` value from 1000 to 300000 milliseconds; its default is
 120000 milliseconds.
+
+## Model rate limits and retries
+
+The parser serializes model calls in each service process and spaces them at
+about 30 requests per minute. On Groq HTTP 429 responses it honors
+`Retry-After` (when present), adds jitter, and retries up to four times. A
+request that still cannot be parsed is returned as retryable; it is not counted
+as an ignored SMS. Successfully parsed previews are cached in memory for ten
+minutes by user-scoped SMS fingerprint, so retrying a partially completed scan
+does not need to spend model quota again for the successful messages. Raw SMS
+bodies are not cached. Groq prompt caching is automatic for the configured
+GPT-OSS models. The parser keeps the fixed schema and instructions in the first
+system message and puts sender, time, country, and SMS text in the following
+user message to preserve a reusable exact prefix. Logs record prompt and cached
+token counts only, never message text; check `cached_tokens` to confirm hits.
+
+Each user may start up to three preview requests per minute and submit at most
+300 messages for preview per hour. These limits and the request queue are
+per-process; run a single SMS service instance unless a shared queue/cache/rate
+limiter is configured across replicas. If many messages qualify, processing is
+intentionally paced and may take longer than a normal API call.

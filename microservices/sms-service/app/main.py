@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from collections import defaultdict, deque
 from uuid import UUID
 from typing import Any
 
@@ -17,7 +19,7 @@ from app.config import (
     get_groq_model,
 )
 from app.prefilter import fast_prefilter
-from app.groq_parser import parse_financial_sms
+from app.groq_parser import GroqTemporarilyUnavailable, parse_financial_sms
 from app.schemas import (
     ImportRequest,
     ParseTestRequest,
@@ -36,6 +38,28 @@ app = FastAPI(
 
 auth_scheme = HTTPBearer(auto_error=False)
 _supabase: Client | None = None
+_preview_rate_events: dict[str, deque[tuple[float, int]]] = defaultdict(deque)
+_preview_rate_lock = asyncio.Lock()
+
+
+async def enforce_preview_limits(user_id: str, message_count: int) -> None:
+    """Bound repeated scans per user (per service process)."""
+    now = time.monotonic()
+    async with _preview_rate_lock:
+        events = _preview_rate_events[user_id]
+        while events and events[0][0] <= now - 3600:
+            events.popleft()
+        minute_events = [event for event in events if event[0] > now - 60]
+        hourly_messages = sum(count for _, count in events)
+        if len(minute_events) >= 3 or hourly_messages + message_count > 300:
+            limit_window = 60 if len(minute_events) >= 3 else 3600
+            wait_seconds = max(1, int(limit_window - (now - events[0][0])))
+            raise HTTPException(
+                status_code=429,
+                detail=f"SMS preview limit reached. Try again in about {wait_seconds} seconds.",
+                headers={"Retry-After": str(wait_seconds)},
+            )
+        events.append((now, message_count))
 
 
 def supabase() -> Client:
@@ -98,19 +122,21 @@ async def preview_sms(
     creates accounts, transactions, bills, or subscriptions.
     """
     db = supabase()
+    await enforce_preview_limits(user_id, len(payload.messages))
     candidates: list[dict[str, Any]] = []
     duplicates = ignored = 0
-
-    # Semaphore to run concurrent Groq requests without bursting limits
-    sem = asyncio.Semaphore(5)
+    retryable = 0
+    errors: list[str] = []
 
     async def handle_message(msg):
-        async with sem:
-            try:
-                return await preview_single_sms(db, user_id, msg)
-            except Exception as err:
-                logger.error("Error processing SMS %s: %s", msg.id, err, exc_info=True)
-                return {"status": "error", "error": str(err)}
+        try:
+            return await preview_single_sms(db, user_id, msg)
+        except GroqTemporarilyUnavailable as err:
+            logger.warning("SMS parsing temporarily unavailable for user %s", user_id)
+            return {"status": "retryable", "error": str(err)}
+        except Exception as err:
+            logger.error("Error processing SMS fingerprint %s: %s", msg.id, type(err).__name__, exc_info=True)
+            return {"status": "retryable", "error": "A message could not be processed. Retry the SMS preview."}
 
     results = await asyncio.gather(*(handle_message(m) for m in payload.messages))
 
@@ -120,6 +146,10 @@ async def preview_sms(
             candidates.append(res["candidate"])
         elif status == "duplicate":
             duplicates += 1
+        elif status == "retryable":
+            retryable += 1
+            if res.get("error") and res["error"] not in errors:
+                errors.append(res["error"])
         else:
             ignored += 1
 
@@ -127,6 +157,8 @@ async def preview_sms(
         scanned=len(payload.messages),
         duplicates=duplicates,
         ignored=ignored,
+        retryable=retryable,
+        errors=errors,
         candidates=candidates,
     )
 

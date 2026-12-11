@@ -155,7 +155,7 @@ export const apiPrefetchSubscriptionPlans = () => request<SubscriptionPlan[]>("/
 
 export interface SmsInboxMessage { id: string; sender: string; body: string; timestamp: number; timezone_offset_minutes?: number }
 export interface SmsCandidate { fingerprint: string; amount: number; currency: string; type: "income" | "expense"; category: string; description: string; date: string; institution_name?: string; account_mask?: string; instrument_type?: "bank" | "credit" | "cash"; account_id?: string | null }
-export interface SmsPreview { scanned: number; duplicates: number; ignored: number; candidates: SmsCandidate[] }
+export interface SmsPreview { scanned: number; duplicates: number; ignored: number; retryable?: number; errors?: string[]; candidates: SmsCandidate[] }
 export interface SmsImportSummary { imported: number; duplicates: number; created_accounts: Array<{ id: string; name: string; currency: string }>; errors: Array<{ fingerprint: string; error: string }>; historyWarning?: string }
 export const apiPreviewSms = (messages: SmsInboxMessage[]) => request<SmsPreview>("/api/sms/preview", { method: "POST", body: { messages } });
 export const apiCommitSms = (transactions: SmsCandidate[]) =>

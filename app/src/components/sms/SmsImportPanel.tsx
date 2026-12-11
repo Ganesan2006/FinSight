@@ -74,9 +74,11 @@ export function useSmsImportFlow(E: Engine) {
         };
       }),
     );
-    setSmsScanSummary(`${result.scanned} scanned · ${result.duplicates} already imported · ${result.ignored} ignored`);
+    setSmsScanSummary(`${result.scanned} scanned · ${result.duplicates} already imported · ${result.ignored} ignored${result.retryable ? ` · ${result.retryable} need retry` : ""}`);
     setSmsMessage(
-      result.candidates.length
+      result.retryable
+        ? `${result.errors?.[0] || "Some messages could not be parsed right now."} Your successful results are saved temporarily; retry the scan shortly for the remaining messages.`
+        : result.candidates.length
         ? "Review each account match. A unique last-four match is selected automatically. If no account matches and a suffix is available, a masked account is created on import; without a suffix, choose an existing account."
         : "No new transaction candidates were found.",
     );

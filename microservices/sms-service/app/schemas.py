@@ -33,6 +33,8 @@ class PreviewResult(BaseModel):
     scanned: int
     duplicates: int
     ignored: int
+    retryable: int = 0
+    errors: list[str] = Field(default_factory=list)
     candidates: list[dict[str, Any]] = Field(default_factory=list)
 
 
