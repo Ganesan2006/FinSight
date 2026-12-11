@@ -71,8 +71,9 @@ async function request<T = any>(path: string, options: { method?: string; body?:
       ...(options.priority ? { priority: options.priority } : {}),
     };
     res = await fetch(`${API_URL}${path}`, fetchInit);
-  } catch {
-    throw new Error("Cannot reach the server. Make sure it is running (npm run server) and the URL/IP is correct.");
+  } catch (error) {
+    const reason = error instanceof Error && error.message ? ` (${error.message})` : "";
+    throw new Error(`Cannot connect to the FinSight backend at ${API_URL || "(not configured)"}${reason}. Check your internet connection and install a production build made with the correct EXPO_PUBLIC_API_URL.`);
   }
   const text = await res.text();
   let json: any = null;

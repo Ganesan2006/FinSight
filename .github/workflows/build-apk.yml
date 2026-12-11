@@ -51,10 +51,11 @@ jobs:
             echo "Missing GitHub Actions secret EXPO_PUBLIC_API_URL. Set it to https://finsight-slbp.onrender.com."
             exit 1
           fi
-          case "$EXPO_PUBLIC_API_URL" in
-            https://*) ;;
-            *) echo "EXPO_PUBLIC_API_URL must use HTTPS for a production build."; exit 1 ;;
-          esac
+          normalized_url="${EXPO_PUBLIC_API_URL%/}"
+          if [ "$normalized_url" != "https://finsight-slbp.onrender.com" ]; then
+            echo "EXPO_PUBLIC_API_URL must be https://finsight-slbp.onrender.com (an optional trailing slash is allowed)."
+            exit 1
+          fi
 
       - name: Prepare Android signing keystore
         working-directory: app/android/app
