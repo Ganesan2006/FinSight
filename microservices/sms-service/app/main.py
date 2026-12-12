@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import os
 import time
 from collections import defaultdict, deque
 from uuid import UUID, uuid4
@@ -45,7 +46,7 @@ _preview_rate_events: dict[str, deque[tuple[float, int]]] = defaultdict(deque)
 _preview_rate_lock = asyncio.Lock()
 _active_jobs: set[str] = set()
 MAX_ITEM_ATTEMPTS = 5
-LLM_BATCH_TOKEN_BUDGET = 6000
+LLM_BATCH_TOKEN_BUDGET = 5200
 
 
 async def enforce_preview_limits(user_id: str, message_count: int) -> None:
@@ -112,10 +113,12 @@ def authenticated_user(credentials: HTTPAuthorizationCredentials | None = Depend
 
 @app.get("/health")
 def health() -> dict[str, str]:
+    configured = [name for name, key in (("groq", "GROQ_API_KEY"), ("gemini", "GEMINI_API_KEY")) if os.getenv(key, "").strip()]
     return {
         "status": "ok",
         "service": "sms-service",
         "model": get_groq_model(),
+        "providers": ",".join(configured),
     }
 
 

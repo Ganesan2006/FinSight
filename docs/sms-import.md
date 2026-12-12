@@ -37,8 +37,10 @@ base URL (for example, `https://sms.example.com`, without `/api`). The backend
 requires this value in production; it must be reachable from the backend host.
 Do not put the parser URL or server keys in the mobile app environment.
 
-For separate deployments, configure the SMS service with `GROQ_API_KEY`,
-`SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and `JWT_SECRET`. Set `JWT_SECRET` to the
+For separate deployments, configure the SMS service with at least one of
+`GROQ_API_KEY` or `GEMINI_API_KEY`, plus `SUPABASE_URL`, `SUPABASE_SECRET_KEY`,
+and `JWT_SECRET`. By default, Groq is primary and Gemini is the automatic
+fallback; set `AI_PROVIDER_ORDER` to change that order. Set `JWT_SECRET` to the
 same value in the backend and SMS service. Set the backend's `EXPO_PUBLIC_API_URL`
 on the app build to the backend's public base URL. The SMS service itself does
 not need to be reachable from the mobile app.
@@ -62,12 +64,15 @@ parser is reachable and HTTP 503 otherwise. The backend accepts an optional
 
 ## Model rate limits and retries
 
-The parser serializes model calls in each service process and spaces them at
-about 30 requests per minute. On Groq HTTP 429 responses it honors
-`Retry-After` (when present), adds jitter, and retries up to four times. A
-Groq JSON validation failure gets one retry with stricter output instructions. A
-request that still cannot be parsed is returned as retryable; it is not counted
-as an ignored SMS. Successfully parsed previews are cached in memory for ten
+The parser serializes model calls and maintains a conservative per-provider
+tokens-per-minute window in each service process (`GROQ_SAFE_TPM`, default 6500;
+`GEMINI_SAFE_TPM`, default 20000). Provider 429 responses honor `Retry-After`
+when present, apply jittered cooldowns, and switch to the next configured
+provider. Groq's JSON validation rejection gets a plain-JSON retry; malformed or
+schema-invalid output gets one repair attempt before provider failover. Every
+accepted response is validated against the local Pydantic schema, including
+batch indexes. If all providers fail, the item remains retryable and is not
+counted as an ignored SMS. Successfully parsed previews are cached in memory for ten
 minutes by user-scoped SMS fingerprint, so retrying a partially completed scan
 does not need to spend model quota again for the successful messages. Raw SMS
 bodies are not cached. Groq prompt caching is automatic for the configured
@@ -77,10 +82,11 @@ user message to preserve a reusable exact prefix. Logs record prompt and cached
 token counts only, never message text; check `cached_tokens` to confirm hits.
 
 Each user may start up to three preview requests per minute and submit at most
-300 messages for preview per hour. These limits and the request queue are
-per-process; run a single SMS service instance unless a shared queue/cache/rate
+300 messages for preview per hour. These limits, usage windows, and request queue
+are per-process; run a single SMS service instance unless a shared queue/cache/rate
 limiter is configured across replicas. If many messages qualify, processing is
-intentionally paced and may take longer than a normal API call.
+intentionally paced and may take longer than a normal API call. Configure provider
+keys in the service host's secret manager; never put them in the app.
 
 Preview jobs and regex-approved message bodies are persisted in the restricted
 `sms_processing_jobs` and `sms_processing_items` tables. Workers claim items
@@ -88,9 +94,7 @@ with `FOR UPDATE SKIP LOCKED`, estimate tokens conservatively, and recover stale
 claims after a restart. Extracted candidates are durable and remain pending user
 review; raw SMS bodies are cleared on success and expired jobs are purged after
 seven days. Failed items can be retried from their job status endpoint. The
-current model invocation still parses items individually within token-bounded
-claim batches; true multi-SMS-per-model-request batching should be enabled only
-after validating extraction accuracy against the existing review fixtures.
+items are parsed in small multi-SMS requests within token-bounded claim batches.
 
 The worker, cache, and rate limiter are still process-local. The database
 provides cross-restart persistence and safe item claims, but multi-replica
@@ -105,7 +109,7 @@ background fetch according to battery policy; notifications require the user
 to allow them. A completed job remains available from the app's foreground poll
 even if background execution is delayed.
 
-Claimed messages are packed into LLM requests below a conservative 6000-token
+Claimed messages are packed into LLM requests below a conservative 5200-token
 input estimate, reserving room for the fixed prompt and output. A batch response
 must contain one valid result for every input index; otherwise the whole batch
 is retried, avoiding partial or misaligned candidate mappings.
