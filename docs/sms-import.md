@@ -68,8 +68,12 @@ The parser serializes model calls and maintains a conservative per-provider
 tokens-per-minute window in each service process (`GROQ_SAFE_TPM`, default 6500;
 `GEMINI_SAFE_TPM`, default 20000). Provider 429 responses honor `Retry-After`
 when present, apply jittered cooldowns, and switch to the next configured
-provider. Groq's JSON validation rejection gets a plain-JSON retry; malformed or
-schema-invalid output gets one repair attempt before provider failover. Every
+provider. Groq JSON mode is off by default because its server-side generation
+validator is rejecting responses with `json_validate_failed`; the parser instead
+validates generated JSON locally. Set `GROQ_JSON_MODE=true` only if you want to
+opt back into the API's JSON mode. If it is enabled and rejected, the parser
+retries without `response_format`. Malformed or schema-invalid output gets repair
+attempts before provider failover. Every
 accepted response is validated against the local Pydantic schema, including
 batch indexes. If all providers fail, the item remains retryable and is not
 counted as an ignored SMS. Successfully parsed previews are cached in memory for ten

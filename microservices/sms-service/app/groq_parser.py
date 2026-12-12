@@ -114,6 +114,24 @@ def _retry_after_seconds(exc: Exception) -> float | None:
     return None
 
 
+def _provider_error_code(exc: Exception) -> str | None:
+    """SDK versions expose API error codes either as attributes or in the body."""
+    code = getattr(exc, "code", None)
+    if code:
+        return str(code).lower()
+    body = getattr(exc, "body", None)
+    if isinstance(body, str):
+        try:
+            body = json.loads(body)
+        except (TypeError, ValueError):
+            body = None
+    if isinstance(body, dict):
+        error = body.get("error", body)
+        if isinstance(error, dict) and error.get("code"):
+            return str(error["code"]).lower()
+    return None
+
+
 def _configured_providers() -> list[str]:
     order = [item.strip().lower() for item in os.getenv("AI_PROVIDER_ORDER", "groq,gemini").split(",") if item.strip()]
     has_groq = bool(os.getenv("GROQ_API_KEY", "").strip())
@@ -154,7 +172,7 @@ def _prompt_tokens(prompt: str) -> int:
     return max(1, (len(prompt.encode("utf-8")) + len(SYSTEM_PROMPT) + 2) // 3 + 100)
 
 
-async def _call_groq(prompt: str, system_prompt: str, output_tokens: int, json_mode: bool = True) -> tuple[str, Any]:
+async def _call_groq(prompt: str, system_prompt: str, output_tokens: int, json_mode: bool = False) -> tuple[str, Any]:
     try:
         await _reserve_tokens("groq", _prompt_tokens(prompt) + output_tokens)
         result = await get_client().chat.completions.create(
@@ -170,9 +188,10 @@ async def _call_groq(prompt: str, system_prompt: str, output_tokens: int, json_m
     except RateLimitError as exc:
         raise ProviderFailure("groq rate limited", _retry_after_seconds(exc)) from exc
     except BadRequestError as exc:
-        if getattr(exc, "code", None) == "json_validate_failed" and json_mode:
+        if _provider_error_code(exc) == "json_validate_failed" and json_mode:
             # Groq's legacy JSON mode can reject some model generations; retry plain text once,
             # then validate the decoded content locally before accepting it.
+            logger.warning("Groq rejected JSON mode output; retrying without response_format")
             return await _call_groq(prompt + "\nReturn exactly one complete JSON object and no other text.", system_prompt, output_tokens, False)
         raise ProviderFailure("groq rejected the request") from exc
     except ProviderFailure:
@@ -254,7 +273,8 @@ async def _generate_and_validate(prompt: str, system_prompt: str, schema: dict[s
                 try:
                     call = _call_groq if provider == "groq" else _call_gemini
                     if provider == "groq":
-                        content, usage = await call(request_prompt, system_prompt, output_tokens)
+                        use_groq_json_mode = os.getenv("GROQ_JSON_MODE", "false").strip().lower() in ("1", "true", "yes")
+                        content, usage = await call(request_prompt, system_prompt, output_tokens, use_groq_json_mode)
                     else:
                         content, usage = await call(request_prompt, system_prompt, schema, output_tokens)
                     data = _extract_json(content)
