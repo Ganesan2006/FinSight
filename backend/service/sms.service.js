@@ -53,4 +53,25 @@ async function forwardSms(path, payload, authorization) {
 const forwardSmsPreview = (messages, authorization) => forwardSms("/api/sms/preview", { messages }, authorization);
 const forwardSmsCommit = (transactions, authorization) => forwardSms("/api/sms/commit", { transactions }, authorization);
 
-module.exports = { forwardSmsPreview, forwardSmsCommit, checkSmsService };
+async function forwardSmsPreviewStatus(jobId, authorization) {
+  try {
+    const response = await fetch(serviceUrl(`/api/sms/preview/${encodeURIComponent(jobId)}`), {
+      method: "GET",
+      headers: { Authorization: authorization },
+      signal: AbortSignal.timeout(10000),
+    });
+    const responseBody = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      return { status: response.status, body: { error: responseBody.detail || responseBody.error || "Could not get SMS preview status." } };
+    }
+    return { status: response.status, body: responseBody };
+  } catch (error) {
+    const code = error?.cause?.code || error?.code || error?.name || "unknown";
+    console.error("[sms-service] Status request failed: " + code);
+    return { status: 503, body: { error: "SMS processing service is unavailable. Check SMS_SERVICE_URL and the SMS service deployment." } };
+  }
+}
+
+const forwardSmsPreviewRetry = (jobId, authorization) => forwardSms(`/api/sms/preview/${encodeURIComponent(jobId)}/retry`, {}, authorization);
+
+module.exports = { forwardSmsPreview, forwardSmsPreviewStatus, forwardSmsPreviewRetry, forwardSmsCommit, checkSmsService };

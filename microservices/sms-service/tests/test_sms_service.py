@@ -31,31 +31,31 @@ class TestPrefilter(unittest.TestCase):
         body = "Your Amazon package has been delivered to your front door. Track your shipment here: bit.ly/test"
         ignore, reason = fast_prefilter(body)
         self.assertTrue(ignore)
-        self.assertEqual(reason, "delivery_update")
+        self.assertEqual(reason, "no_completed_transaction_signal")
 
     def test_accepts_net_banking_transaction(self):
         body = "Rs. 1,450.00 debited from A/c XX1234 on 02-Nov-26 to VPA swiggy@icici. Avl Bal: Rs 42,100.00."
         ignore, reason = fast_prefilter(body)
         self.assertFalse(ignore)
-        self.assertEqual(reason, "ok")
+        self.assertEqual(reason, "transaction_candidate")
 
     def test_accepts_credit_card_charge(self):
         body = "Spent Rs. 3,890.00 on Credit Card ending 9876 at AMAZON RETAIL. Available limit: Rs. 1,45,000.00."
         ignore, reason = fast_prefilter(body)
         self.assertFalse(ignore)
-        self.assertEqual(reason, "ok")
+        self.assertEqual(reason, "transaction_candidate")
 
-    def test_accepts_bill_generated(self):
+    def test_rejects_bill_statement_without_completed_transaction(self):
         body = "Bill of Rs. 4,120.00 generated for Card XX9876. Payment due on 15-Nov-26. Min due: Rs. 500."
         ignore, reason = fast_prefilter(body)
-        self.assertFalse(ignore)
-        self.assertEqual(reason, "ok")
+        self.assertTrue(ignore)
+        self.assertEqual(reason, "no_completed_transaction_signal")
 
     def test_accepts_subscription_mandate(self):
         body = "Standing instruction of Rs. 649.00 executed on Card XX9876 towards NETFLIX. Next debit: 02-Dec-26."
         ignore, reason = fast_prefilter(body)
         self.assertFalse(ignore)
-        self.assertEqual(reason, "ok")
+        self.assertEqual(reason, "transaction_candidate")
 
 
 class TestRecurrenceIntervals(unittest.TestCase):
@@ -127,19 +127,9 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertEqual(data["status"], "ok")
         self.assertEqual(data["model"], get_groq_model())
 
-    def test_parse_test_endpoint(self):
-        payload = {
-            "sms_body": "Spent $45.20 on Visa card ending 1234 at Starbucks.",
-            "sender": "CHASE",
-            "country_code": "US",
-        }
-        response = self.client.post("/api/sms/parse-test", json=payload)
-        self.assertEqual(response.status_code, 200)
-        data = response.json()
-        self.assertFalse(data["prefilter"]["should_ignore"])
-        self.assertTrue(data["extracted"]["is_financial"])
-        self.assertEqual(data["extracted"]["instrument_type"], "credit")
-        self.assertAlmostEqual(data["extracted"]["amount"], 45.2)
+    def test_sms_preview_requires_authentication(self):
+        response = self.client.post("/api/sms/preview", json={"messages": []})
+        self.assertIn(response.status_code, (401, 403))
 
 
 if __name__ == "__main__":

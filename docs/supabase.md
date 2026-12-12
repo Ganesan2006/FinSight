@@ -5,10 +5,12 @@
    including `20261111_remove_bank_aggregation.sql`,
    `20261112_finance_workflows.sql`, `20261117_sms_account_matching.sql`, and
    `20261117_finance_product_quality.sql`, and
-   `20261119_fix_account_reconciliations_created_at.sql`. They add multi-currency fields,
+   `20261119_fix_account_reconciliations_created_at.sql`, and
+   `20261212_durable_sms_processing_queue.sql`. They add multi-currency fields,
    budgets, bill history, account reconciliation, manual exchange rates, import
    history, auth recovery fields, and last-four account matching for reviewed
-   SMS imports.
+   SMS imports. The durable SMS migration adds private job and filtered-message
+   queue tables; it does not itself deploy the background worker.
 3. Add the project URL and a server-only secret key to `backend/.env`.
 4. Set `EXPO_PUBLIC_API_URL` in `app/.env.local` to the Express API URL.
 

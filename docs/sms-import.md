@@ -9,9 +9,11 @@ user starts an import and reads up to 100 inbox messages.
 1. The user explicitly starts an import. Android requests `READ_SMS` permission
    then reads up to 100 inbox messages on demand; there is no background reader.
 2. The app sends those messages to `POST /api/sms/preview`. The API forwards
-   them to the FastAPI parser. Regex rules discard messages without a completed
-   transaction signal and a monetary amount before any LLM request. The parser
-   returns candidates without saving them.
+   them to the FastAPI parser, which immediately returns a job ID. The app polls
+   `GET /api/sms/preview/:jobId` for progress and the final result. Regex rules
+   discard messages without a completed transaction signal and a monetary
+   amount before any LLM request. The parser returns candidates without saving
+   them.
 3. The user reviews and edits candidates, including transaction direction,
    issuer, and last-four digits when extraction needs correction. FinSight matches the issuer, currency,
    account type, and last four digits against the user's own saved accounts. A
@@ -63,6 +65,7 @@ parser is reachable and HTTP 503 otherwise. The backend accepts an optional
 The parser serializes model calls in each service process and spaces them at
 about 30 requests per minute. On Groq HTTP 429 responses it honors
 `Retry-After` (when present), adds jitter, and retries up to four times. A
+Groq JSON validation failure gets one retry with stricter output instructions. A
 request that still cannot be parsed is returned as retryable; it is not counted
 as an ignored SMS. Successfully parsed previews are cached in memory for ten
 minutes by user-scoped SMS fingerprint, so retrying a partially completed scan
@@ -78,3 +81,31 @@ Each user may start up to three preview requests per minute and submit at most
 per-process; run a single SMS service instance unless a shared queue/cache/rate
 limiter is configured across replicas. If many messages qualify, processing is
 intentionally paced and may take longer than a normal API call.
+
+Preview jobs and regex-approved message bodies are persisted in the restricted
+`sms_processing_jobs` and `sms_processing_items` tables. Workers claim items
+with `FOR UPDATE SKIP LOCKED`, estimate tokens conservatively, and recover stale
+claims after a restart. Extracted candidates are durable and remain pending user
+review; raw SMS bodies are cleared on success and expired jobs are purged after
+seven days. Failed items can be retried from their job status endpoint. The
+current model invocation still parses items individually within token-bounded
+claim batches; true multi-SMS-per-model-request batching should be enabled only
+after validating extraction accuracy against the existing review fixtures.
+
+The worker, cache, and rate limiter are still process-local. The database
+provides cross-restart persistence and safe item claims, but multi-replica
+deployments should use a shared queue/rate limiter before scaling out. For
+completion alerts, the Android app stores only the active job ID locally and
+registers an OS background-fetch task. When Android next runs that task, it
+checks the job status, stores the parsed review candidates on-device, and
+displays a local notification. Opening the SMS review restores those candidates
+for review; they are cleared after logout or a successful commit. The app does
+not send SMS text or auth tokens to a notification provider. Android may delay
+background fetch according to battery policy; notifications require the user
+to allow them. A completed job remains available from the app's foreground poll
+even if background execution is delayed.
+
+Claimed messages are packed into LLM requests below a conservative 6000-token
+input estimate, reserving room for the fixed prompt and output. A batch response
+must contain one valid result for every input index; otherwise the whole batch
+is retried, avoiding partial or misaligned candidate mappings.

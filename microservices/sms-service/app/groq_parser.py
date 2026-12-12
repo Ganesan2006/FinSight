@@ -6,7 +6,7 @@ import logging
 import random
 import time
 from typing import Any, Optional
-from groq import AsyncGroq, RateLimitError
+from groq import AsyncGroq, BadRequestError, RateLimitError
 
 from app.config import get_groq_api_key, get_groq_model
 from app.schemas import ExtractedFinancialEntity
@@ -87,8 +87,16 @@ Rules:
 """
 
 
-async def _call_groq_with_retry(client: AsyncGroq, model: str, user_prompt: str):
+async def _call_groq_with_retry(
+    client: AsyncGroq,
+    model: str,
+    user_prompt: str,
+    system_prompt: str = SYSTEM_PROMPT,
+    max_tokens: int = 512,
+):
     global _next_request_at
+    prompt = user_prompt
+    json_retried = False
     # One process-wide queue prevents a 100-message preview from bursting Groq.
     # A two-second spacing is a conservative 30 requests/minute ceiling.
     async with _groq_queue:
@@ -100,12 +108,12 @@ async def _call_groq_with_retry(client: AsyncGroq, model: str, user_prompt: str)
                 result = await client.chat.completions.create(
                     model=model,
                     messages=[
-                        {"role": "system", "content": SYSTEM_PROMPT},
-                        {"role": "user", "content": user_prompt},
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": prompt},
                     ],
                     temperature=0.0,
                     response_format={"type": "json_object"},
-                    max_tokens=512,
+                    max_tokens=max_tokens,
                     timeout=25.0,
                 )
                 _next_request_at = time.monotonic() + 2.0
@@ -119,10 +127,53 @@ async def _call_groq_with_retry(client: AsyncGroq, model: str, user_prompt: str)
                 delay = min(120.0, backoff + random.uniform(0.1, 0.8))
                 _next_request_at = max(_next_request_at, time.monotonic() + delay)
                 logger.warning("Groq rate limited a request; retrying after %.1f seconds (attempt %d/4)", delay, attempt + 1)
+            except BadRequestError as exc:
+                if getattr(exc, "code", None) == "json_validate_failed" and not json_retried:
+                    json_retried = True
+                    prompt = user_prompt + "\n\nReturn exactly one complete JSON object matching the schema. Do not include markdown, comments, or text before or after the object. Use null for unknown fields."
+                    _next_request_at = time.monotonic() + 2.0
+                    logger.warning("Groq JSON validation failed; retrying once with stricter output instructions")
+                    continue
+                raise GroqTemporarilyUnavailable("The SMS parser could not produce valid structured output. Retry this preview shortly.") from exc
             except Exception as exc:
                 logger.warning("Groq request failed transiently: %s", type(exc).__name__)
                 raise GroqTemporarilyUnavailable("The SMS parser is temporarily unavailable; retry this preview shortly.") from exc
     raise GroqTemporarilyUnavailable("The SMS parser is temporarily unavailable; retry this preview shortly.")
+
+
+async def parse_financial_sms_batch(messages: list[dict[str, str]]) -> list[ExtractedFinancialEntity]:
+    """Parse a token-bounded group in one provider request, preserving input order."""
+    client = get_client()
+    model = get_groq_model()
+    batch_system = SYSTEM_PROMPT + "\nFor this request, return exactly one JSON object with a `results` array. Each result must contain its zero-based `index` and every field in the schema above. Return exactly one result for each input item, in the same order."
+    user_prompt = json.dumps({"messages": messages}, ensure_ascii=False, separators=(",", ":"))
+    try:
+        completion = await _call_groq_with_retry(
+            client, model, user_prompt, batch_system,
+            max_tokens=min(4096, max(512, 180 * len(messages))),
+        )
+        content = completion.choices[0].message.content or "{}"
+        parsed = json.loads(content)
+        rows = parsed.get("results") if isinstance(parsed, dict) else None
+        if not isinstance(rows, list) or len(rows) != len(messages):
+            raise ValueError("Model returned an incomplete SMS batch")
+        by_index = {int(row["index"]): row for row in rows if isinstance(row, dict) and "index" in row}
+        if set(by_index) != set(range(len(messages))):
+            raise ValueError("Model returned invalid SMS batch indexes")
+        entities = []
+        for index in range(len(messages)):
+            row = dict(by_index[index])
+            row.pop("index", None)
+            entities.append(ExtractedFinancialEntity(**row))
+        usage = getattr(completion, "usage", None)
+        details = getattr(usage, "prompt_tokens_details", None)
+        logger.info("Groq batch usage count=%d prompt_tokens=%s cached_tokens=%s", len(messages), getattr(usage, "prompt_tokens", None), getattr(details, "cached_tokens", 0) or 0)
+        return entities
+    except GroqTemporarilyUnavailable:
+        raise
+    except Exception as exc:
+        logger.warning("Groq batch output invalid (%s); retryable batch failure", type(exc).__name__)
+        raise GroqTemporarilyUnavailable("The SMS parser returned an incomplete batch. Retry these messages shortly.") from exc
 
 
 async def parse_financial_sms(

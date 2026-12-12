@@ -63,10 +63,13 @@ Run `supabase/schema.sql` and all dated migrations in timestamp order in the
 Supabase SQL Editor, including `20261111_remove_bank_aggregation.sql`,
 `20261112_finance_workflows.sql`, `20261117_sms_account_matching.sql`, and
 `20261117_finance_product_quality.sql`, and
-`20261119_fix_account_reconciliations_created_at.sql`. These add currency-aware records,
+`20261119_fix_account_reconciliations_created_at.sql`, and
+`20261212_durable_sms_processing_queue.sql`. These add currency-aware records,
 budgets, bill occurrences, account reconciliation history, manual exchange
 rates, reviewed import history, account recovery fields, and seven-day account
-deletion scheduling.
+deletion scheduling. The durable SMS queue migration adds private per-user job
+and filtered-message tables, with retention metadata; connect the SMS worker to
+these tables before relying on cross-restart processing.
 
 The app uses custom API sign-up and sign-in routes backed by Supabase Postgres.
 New accounts verify their email and password recovery uses expiring email links

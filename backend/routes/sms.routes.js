@@ -1,7 +1,7 @@
 const express = require("express");
 const db = require("../db");
 const { requireAuth } = require("../core/auth");
-const { forwardSmsPreview, forwardSmsCommit } = require("../service/sms.service");
+const { forwardSmsPreview, forwardSmsPreviewStatus, forwardSmsPreviewRetry, forwardSmsCommit } = require("../service/sms.service");
 
 const router = express.Router();
 
@@ -17,6 +17,18 @@ router.post("/sms/preview", requireAuth, async (req, res) => {
     }
   }
   const result = await forwardSmsPreview(messages, req.headers.authorization);
+  res.status(result.status).json(result.body);
+});
+
+router.get("/sms/preview/:jobId", requireAuth, async (req, res) => {
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.jobId)) return res.status(400).json({ error: "Invalid SMS preview job ID." });
+  const result = await forwardSmsPreviewStatus(req.params.jobId, req.headers.authorization);
+  res.status(result.status).json(result.body);
+});
+
+router.post("/sms/preview/:jobId/retry", requireAuth, async (req, res) => {
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.jobId)) return res.status(400).json({ error: "Invalid SMS preview job ID." });
+  const result = await forwardSmsPreviewRetry(req.params.jobId, req.headers.authorization);
   res.status(result.status).json(result.body);
 });
 

@@ -11,6 +11,7 @@
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { injectWebPreconnect } from "./webScheduling";
+import { clearSmsBackgroundJobs } from "./smsBackgroundState";
 
 const API_URL = (process.env.EXPO_PUBLIC_API_URL || "").replace(/\/+$/, "");
 export const isApiConfigured = Boolean(API_URL);
@@ -82,6 +83,7 @@ async function request<T = any>(path: string, options: { method?: string; body?:
     const error: any = new Error((json && json.error) || `Server error ${res.status}`);
     error.status = res.status;
     error.code = json?.code;
+    error.retryAfterSeconds = Number(res.headers.get("retry-after")) || undefined;
     throw error;
   }
   return json as T;
@@ -91,12 +93,17 @@ async function request<T = any>(path: string, options: { method?: string; body?:
 export interface AuthUser { id: string; fullName: string; email: string; phone: string }
 export async function apiRegister(fullName: string, phone: string, email: string, password: string, currency = "INR") {
   const json = await request<{ token?: string; user?: AuthUser; verificationRequired?: boolean }>("/api/auth/register", { method: "POST", body: { fullName, phone, email, password, currency } });
-  if (json.token) { await AsyncStorage.removeItem(WORKSPACE_CACHE_KEY); await setAuthToken(json.token); }
+  if (json.token) {
+    await AsyncStorage.removeItem(WORKSPACE_CACHE_KEY);
+    await clearSmsBackgroundJobs();
+    await setAuthToken(json.token);
+  }
   return { user: json.user, verificationRequired: Boolean(json.verificationRequired) };
 }
 export async function apiLogin(email: string, password: string) {
   const json = await request<{ token: string; user: AuthUser }>("/api/auth/login", { method: "POST", body: { email, password } });
   await AsyncStorage.removeItem(WORKSPACE_CACHE_KEY);
+  await clearSmsBackgroundJobs();
   await setAuthToken(json.token);
   return json.user;
 }
@@ -110,8 +117,15 @@ export async function apiMe() {
 export async function apiLogout() {
   await setAuthToken(null);
   await AsyncStorage.removeItem(WORKSPACE_CACHE_KEY);
+  await clearSmsBackgroundJobs();
 }
-export const apiDeleteAccount = () => request<{ ok: boolean; deletionScheduledAt: string; recoveryDays: number }>("/api/account", { method: "DELETE" });
+export async function apiDeleteAccount() {
+  const result = await request<{ ok: boolean; deletionScheduledAt: string; recoveryDays: number }>("/api/account", { method: "DELETE" });
+  await clearSmsBackgroundJobs();
+  await setAuthToken(null);
+  await AsyncStorage.removeItem(WORKSPACE_CACHE_KEY);
+  return result;
+}
 
 // ---------- workspace sync ----------
 export interface SyncPayload {
@@ -156,8 +170,50 @@ export const apiPrefetchSubscriptionPlans = () => request<SubscriptionPlan[]>("/
 export interface SmsInboxMessage { id: string; sender: string; body: string; timestamp: number; timezone_offset_minutes?: number }
 export interface SmsCandidate { fingerprint: string; amount: number; currency: string; type: "income" | "expense"; category: string; description: string; date: string; institution_name?: string; account_mask?: string; instrument_type?: "bank" | "credit" | "cash"; account_id?: string | null }
 export interface SmsPreview { scanned: number; duplicates: number; ignored: number; retryable?: number; errors?: string[]; candidates: SmsCandidate[] }
+export interface SmsPreviewJob { job_id: string; status: "queued" | "running" | "completed" | "failed"; processed: number; total: number; result?: SmsPreview | null; error?: string | null }
 export interface SmsImportSummary { imported: number; duplicates: number; created_accounts: Array<{ id: string; name: string; currency: string }>; errors: Array<{ fingerprint: string; error: string }>; historyWarning?: string }
-export const apiPreviewSms = (messages: SmsInboxMessage[]) => request<SmsPreview>("/api/sms/preview", { method: "POST", body: { messages } });
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+export async function apiPreviewSms(
+  messages: SmsInboxMessage[],
+  onProgress?: (processed: number, total: number, backgroundNotificationsAvailable?: boolean) => void,
+  onJobStarted?: (jobId: string) => Promise<void> | void,
+): Promise<SmsPreview> {
+  const job = await request<Pick<SmsPreviewJob, "job_id" | "status" | "total">>("/api/sms/preview", { method: "POST", body: { messages } });
+  await onJobStarted?.(job.job_id);
+  onProgress?.(0, job.total);
+  return apiWaitForSmsPreview(job.job_id, job.total, onProgress);
+}
+
+export function apiGetSmsPreviewJob(jobId: string): Promise<SmsPreviewJob> {
+  return request<SmsPreviewJob>(`/api/sms/preview/${encodeURIComponent(jobId)}`);
+}
+
+async function apiWaitForSmsPreview(jobId: string, total: number, onProgress?: (processed: number, total: number, backgroundNotificationsAvailable?: boolean) => void): Promise<SmsPreview> {
+  const deadline = Date.now() + 30 * 60 * 1000;
+  let pollDelay = 1500;
+  while (Date.now() < deadline) {
+    await sleep(pollDelay);
+    let status: SmsPreviewJob;
+    try {
+      status = await apiGetSmsPreviewJob(jobId);
+    } catch (error: any) {
+      const statusCode = error?.status;
+      if ([400, 401, 403, 404].includes(statusCode)) throw error;
+      // Render cold starts and temporary proxy errors should not discard a live job.
+      pollDelay = Math.min(15000, Math.max(error?.retryAfterSeconds ? error.retryAfterSeconds * 1000 : 0, pollDelay * 2));
+      onProgress?.(0, total);
+      continue;
+    }
+    pollDelay = 1500;
+    onProgress?.(status.processed, status.total);
+    if (status.status === "failed") throw new Error(status.error || "SMS preview failed. Please try again.");
+    if (status.status === "completed") {
+      if (!status.result) throw new Error("SMS preview completed without a result. Please try again.");
+      return status.result;
+    }
+  }
+  throw new Error("SMS parsing is still running but taking longer than 30 minutes. The job may have expired; please start a new preview.");
+}
 export const apiCommitSms = (transactions: SmsCandidate[]) =>
   request<SmsImportSummary>("/api/sms/commit", { method: "POST", body: { transactions } });
 export interface CsvTransaction { fingerprint: string; row_number?: number; account_id: string; to_account_id?: string; amount: number; currency: string; to_amount?: number; to_currency?: string; exchange_rate?: number; type: "income" | "expense" | "transfer"; category: string; description: string; note?: string; date: string }

@@ -8,7 +8,7 @@ from typing import Any
 
 from supabase import Client
 
-from app.groq_parser import parse_financial_sms
+from app.groq_parser import parse_financial_sms, parse_financial_sms_batch
 from app.prefilter import fast_prefilter
 from app.schemas import SmsMessage
 
@@ -80,6 +80,13 @@ async def preview_single_sms(
         country_code=country_code,
     )
 
+    return _build_candidate(user_id, message, digest, extracted)
+
+
+def _build_candidate(user_id: str, message: SmsMessage, digest: str, extracted) -> dict[str, Any]:
+    cache_key = f"{user_id}:{digest}"
+    message_tz = timezone(timedelta(minutes=message.timezone_offset_minutes))
+    message_dt = datetime.fromtimestamp(message.timestamp / 1000, message_tz)
     if not extracted.is_financial or extracted.domain == "NON_FINANCIAL" or not extracted.amount or extracted.amount <= 0:
         result = {"status": "ignored", "reason": "not_financial_or_zero_amount", "fingerprint": digest}
         _store_preview(cache_key, result)
@@ -109,3 +116,32 @@ async def preview_single_sms(
     }
     _store_preview(cache_key, result)
     return result
+
+
+async def preview_sms_batch(db: Client, user_id: str, messages: list[SmsMessage]) -> list[dict[str, Any]]:
+    """Check dedupe/cache, then parse remaining messages with one LLM call."""
+    results: list[dict[str, Any] | None] = [None] * len(messages)
+    pending: list[tuple[int, str, str, datetime, SmsMessage]] = []
+    for index, message in enumerate(messages):
+        digest = compute_sms_fingerprint(user_id, message)
+        cache_key = f"{user_id}:{digest}"
+        existing = db.table("transactions").select("id").eq("user_id", user_id).eq("sms_fingerprint", digest).limit(1).execute().data
+        if existing:
+            results[index] = {"status": "duplicate", "fingerprint": digest}
+            continue
+        cached = _cached_preview(cache_key)
+        if cached is not None:
+            results[index] = cached
+            continue
+        msg_tz = timezone(timedelta(minutes=message.timezone_offset_minutes))
+        msg_dt = datetime.fromtimestamp(message.timestamp / 1000, msg_tz)
+        pending.append((index, digest, cache_key, msg_dt, message))
+
+    if pending:
+        entities = await parse_financial_sms_batch([
+            {"sender": msg.sender or "UNKNOWN", "timestamp": msg_dt.isoformat(), "country": "IN", "sms": msg.body}
+            for _, _, _, msg_dt, msg in pending
+        ])
+        for (index, digest, _cache_key, _msg_dt, message), entity in zip(pending, entities):
+            results[index] = _build_candidate(user_id, message, digest, entity)
+    return [result or {"status": "retryable", "error": "Message was not processed."} for result in results]

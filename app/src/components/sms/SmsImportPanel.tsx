@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Alert, Platform, Pressable, Text, View } from "react-native";
 import type { Engine } from "../../lib/engine";
 import { previewRecentSms } from "../../lib/smsImport";
@@ -6,6 +6,7 @@ import * as rest from "../../lib/restClient";
 import type { SmsCandidate, SmsInboxMessage } from "../../lib/restClient";
 import { Chips, Field, PrimaryButton, type Ctx } from "../glass/primitives";
 import { WebSpinner } from "../web/WebSpinner";
+import { clearSmsPendingReview, getSmsPendingReview } from "../../lib/smsBackgroundState";
 
 export const SMS_CREATE_ACCOUNT = "__create_sms_account__";
 
@@ -84,11 +85,29 @@ export function useSmsImportFlow(E: Engine) {
     );
   };
 
+  useEffect(() => {
+    if (!E.profileLoaded) return;
+    let cancelled = false;
+    void getSmsPendingReview().then((pending) => {
+      if (!cancelled && pending?.result && typeof pending.result === "object" && "candidates" in pending.result) {
+        applyPreviewResult(pending.result as rest.SmsPreview);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [E.profileLoaded]);
+
   const syncSms = async () => {
     setSmsBusy(true);
     setSmsMessage("");
     try {
-      const result = await previewRecentSms();
+      await clearSmsPendingReview();
+      const result = await previewRecentSms((processed, total, backgroundNotificationsAvailable) => {
+        setSmsMessage(processed > 0
+          ? `Parsing messages ${processed} of ${total}… This can take a few minutes.`
+          : backgroundNotificationsAvailable
+          ? "The scan is queued. You can leave the app; Android will check in the background and notify you when it finishes."
+          : "The scan is queued. Keep the app open to review when parsing finishes; background notification permission is unavailable.");
+      });
       applyPreviewResult(result);
     } catch (error: any) {
       setSmsMessage(error?.message || "Could not import SMS messages.");
@@ -119,7 +138,9 @@ export function useSmsImportFlow(E: Engine) {
         timestamp: now - idx * 60000,
         timezone_offset_minutes: tzOffset,
       }));
-      const result = await rest.apiPreviewSms(messages);
+      const result = await rest.apiPreviewSms(messages, (processed, total) => {
+        setSmsMessage(processed > 0 ? `Parsing messages ${processed} of ${total}…` : "Starting SMS parser…");
+      });
       applyPreviewResult(result);
     } catch (error: any) {
       setSmsMessage(error?.message || "Could not parse the pasted SMS message.");
@@ -172,6 +193,7 @@ export function useSmsImportFlow(E: Engine) {
           account_id: candidate.account_id === SMS_CREATE_ACCOUNT ? null : candidate.account_id || null,
         })),
       );
+      await clearSmsPendingReview();
       await E.refreshCloud();
       const failed = new Map((result.errors || []).map((item) => [item.fingerprint, item.error]));
       setSmsCandidates((items) =>
@@ -228,7 +250,7 @@ export function SmsReviewList({
       {smsBusy && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 }}>
           <WebSpinner label="Scanning payment messages" color={ctx.T.mint} />
-          <Text style={ctx.s.meta}>Filtering and parsing payment alerts…</Text>
+          <Text style={ctx.s.meta}>{smsMessage || "Filtering and parsing payment alerts…"}</Text>
         </View>
       )}
       {!!smsScanSummary && <Text style={[ctx.s.meta, { marginTop: 10 }]}>{smsScanSummary}</Text>}
