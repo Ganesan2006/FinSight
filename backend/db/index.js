@@ -19,12 +19,8 @@ if (SUPABASE_KEY.split(".").length === 3) {
   }
 }
 const { createClient } = require("@supabase/supabase-js");
-// Supabase Realtime expects the Node WebSocket transport explicitly on
-// Node versions without a global WebSocket (including Node 18).
-const WebSocket = require("ws");
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: false },
-  realtime: { transport: WebSocket },
 });
 const uid = () => crypto.randomUUID();
 
@@ -106,6 +102,33 @@ async function listImportBatches(userId) {
   if (error) throw new Error(error.message);
   return data || [];
 }
+async function listDuePaymentsForDue(userId, dueId) {
+  const { data, error } = await sb.from("due_payments").select("id,amount").eq("user_id", userId).eq("due_id", dueId);
+  if (error) throw new Error(error.message);
+  return data || [];
+}
+async function getPreviousBudgetCarryIn(userId, category, currency, previousStart, previousEnd) {
+  const { data: prior, error: budgetError } = await sb.from("budgets")
+    .select("rollover_enabled,carry_in,amount")
+    .eq("user_id", userId).eq("category", category).eq("currency", currency).eq("period_start", previousStart)
+    .maybeSingle();
+  if (budgetError) throw new Error(budgetError.message);
+  if (!prior?.rollover_enabled) return 0;
+
+  const [{ data: txs, error: txErr }, { data: payments, error: payErr }, { data: bills, error: billErr }] = await Promise.all([
+    sb.from("transactions").select("amount").eq("user_id", userId).eq("type", "expense").eq("category", category).eq("currency", currency).gte("date", previousStart).lt("date", previousEnd),
+    sb.from("bill_payments").select("bill_id,amount").eq("user_id", userId).is("transaction_id", null).eq("currency", currency).gte("date", previousStart).lt("date", previousEnd),
+    sb.from("bills").select("id").eq("user_id", userId).eq("category", category),
+  ]);
+  if (txErr) throw new Error(txErr.message);
+  if (payErr) throw new Error(payErr.message);
+  if (billErr) throw new Error(billErr.message);
+
+  const matchingBills = new Set((bills || []).map((b) => b.id));
+  const txSpend = (txs || []).reduce((sum, item) => sum + Number(item.amount), 0);
+  const billSpend = (payments || []).filter((p) => matchingBills.has(p.bill_id)).reduce((sum, p) => sum + Number(p.amount), 0);
+  return Number(prior.carry_in || 0) + Number(prior.amount) - (txSpend + billSpend);
+}
 async function purgeDueAccounts(now = new Date().toISOString()) {
   const { data, error } = await sb.from("users").select("id").lte("deletion_scheduled_at", now);
   if (error) throw new Error(error.message);
@@ -146,5 +169,5 @@ module.exports = {
   useSupabase, uid,
   list, listTransactionPage, insert, upsert, update, remove, byId, rpc,
   findUserByEmail, findUserByToken, createUser, findProfile, upsertProfile, getSubscription, saveSubscription, purgeDueAccounts,
-  listImportBatches,
+  listImportBatches, listDuePaymentsForDue, getPreviousBudgetCarryIn,
 };

@@ -25,6 +25,6 @@
     "web": {
       "bundler": "metro"
     },
-    "plugins": ["expo-notifications"]
+    "plugins": ["expo-notifications", "./plugins/withIosSmsBridge"]
   }
 }

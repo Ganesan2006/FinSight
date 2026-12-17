@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 _groq_client: AsyncGroq | None = None
 _gemini_client: Any = None
-_request_queue = asyncio.Lock()
+_provider_locks: dict[str, asyncio.Lock] = {"groq": asyncio.Lock(), "gemini": asyncio.Lock()}
 _usage_lock = asyncio.Lock()
 _usage_windows: dict[str, deque[tuple[float, int]]] = {"groq": deque(), "gemini": deque()}
 _provider_cooldown: dict[str, float] = {"groq": 0.0, "gemini": 0.0}
@@ -27,6 +27,10 @@ _provider_cooldown: dict[str, float] = {"groq": 0.0, "gemini": 0.0}
 
 class GroqTemporarilyUnavailable(Exception):
     """No configured AI provider could complete a valid parse."""
+
+
+class InvalidBatchOutput(GroqTemporarilyUnavailable):
+    """At least one provider returned invalid or incomplete JSON output."""
 
 
 class ProviderFailure(Exception):
@@ -147,24 +151,21 @@ def _configured_providers() -> list[str]:
 async def _reserve_tokens(provider: str, estimated_tokens: int) -> None:
     """Small process-local token window to smooth bursts; provider limits remain authoritative."""
     tpm = _env_int(f"{provider.upper()}_SAFE_TPM", 6500 if provider == "groq" else 20000)
-    async with _usage_lock:
-        window = _usage_windows[provider]
-        now = time.monotonic()
-        while window and window[0][0] <= now - 60:
-            window.popleft()
-        used = sum(count for _, count in window)
-        if estimated_tokens > tpm:
-            estimated_tokens = tpm
-        if used + estimated_tokens > tpm:
-            wait = max(0.0, window[0][0] + 60 - now) if window else 1.0
-        else:
-            wait = max(0.0, _provider_cooldown[provider] - now)
-            window.append((now + wait, estimated_tokens))
-    if wait:
+    estimated_tokens = min(estimated_tokens, tpm)
+    while True:
+        async with _usage_lock:
+            window = _usage_windows[provider]
+            now = time.monotonic()
+            while window and window[0][0] <= now - 60:
+                window.popleft()
+            used = sum(count for _, count in window)
+            cooldown_wait = max(0.0, _provider_cooldown[provider] - now)
+            if used + estimated_tokens <= tpm and cooldown_wait <= 0:
+                window.append((now, estimated_tokens))
+                return
+            window_wait = max(0.0, window[0][0] + 60 - now) if used + estimated_tokens > tpm and window else 0.0
+            wait = max(cooldown_wait, window_wait, 0.25 if used + estimated_tokens > tpm else 0.0)
         await asyncio.sleep(wait + random.uniform(0.05, 0.3))
-        # A deferred reservation may overlap another waiter; re-run once after waiting.
-        if used + estimated_tokens > tpm:
-            await _reserve_tokens(provider, estimated_tokens)
 
 
 def _prompt_tokens(prompt: str) -> int:
@@ -260,8 +261,9 @@ async def _generate_and_validate(prompt: str, system_prompt: str, schema: dict[s
     if not providers:
         raise GroqTemporarilyUnavailable("Configure GROQ_API_KEY or GEMINI_API_KEY for SMS parsing.")
     errors: list[str] = []
-    async with _request_queue:
-        for provider in providers:
+    had_invalid_output = False
+    for provider in providers:
+        async with _provider_locks[provider]:
             now = time.monotonic()
             if _provider_cooldown[provider] > now:
                 errors.append(f"{provider}:cooldown")
@@ -282,6 +284,7 @@ async def _generate_and_validate(prompt: str, system_prompt: str, schema: dict[s
                     _log_usage(provider, usage, batch_size)
                     return validated, provider
                 except (json.JSONDecodeError, ValidationError, InvalidModelOutput, ValueError, TypeError) as exc:
+                    had_invalid_output = True
                     errors.append(f"{provider}:invalid_output")
                     logger.warning("AI output validation failed provider=%s attempt=%d error=%s", provider, repair_attempt + 1, type(exc).__name__)
                 except ProviderFailure as exc:
@@ -300,8 +303,9 @@ async def _generate_and_validate(prompt: str, system_prompt: str, schema: dict[s
                         _provider_cooldown[provider] = time.monotonic() + 2 ** (repair_attempt + 1) + random.uniform(0.1, 0.7)
                     logger.warning("AI provider unavailable provider=%s; considering failover", provider)
                     break
-        logger.error("All configured AI providers failed (%s)", ",".join(errors))
-    raise GroqTemporarilyUnavailable("All configured SMS parsing providers are temporarily unavailable. Retry shortly.")
+    logger.error("All configured AI providers failed (%s)", ",".join(errors))
+    exc_cls = InvalidBatchOutput if had_invalid_output else GroqTemporarilyUnavailable
+    raise exc_cls("All configured SMS parsing providers are temporarily unavailable. Retry shortly.")
 
 
 def _batch_schema() -> dict[str, Any]:

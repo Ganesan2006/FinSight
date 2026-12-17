@@ -1,5 +1,8 @@
 # Supabase setup
 
+For a short description of each application table, see the
+[database table guide](database-tables.md).
+
 1. Create or select the Supabase project for the app.
 2. Run `supabase/schema.sql` and all dated migrations in timestamp order,
    including `20261111_remove_bank_aggregation.sql`,

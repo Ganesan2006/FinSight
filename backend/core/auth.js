@@ -17,6 +17,7 @@ function requireAuth(req, res, next) {
       const isCancelRequest = req.path.endsWith("/account-deletion/cancel");
       if (Number(req.user.ver || 0) !== Number(user.auth_token_version || 0)) return res.status(401).json({ error: "Your password changed. Please sign in again." });
       if (user.deletion_requested_at && !isCancelRequest) return res.status(423).json({ error: "This account is scheduled for deletion. Sign in again to cancel deletion during the seven-day recovery period." });
+      req.authUser = user;
       next();
     }).catch(() => res.status(503).json({ error: "Could not verify account status. Please try again." }));
   } catch {

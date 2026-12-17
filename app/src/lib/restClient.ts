@@ -10,12 +10,25 @@
 // ============================================================
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { NativeModules, Platform } from "react-native";
 import { injectWebPreconnect } from "./webScheduling";
 import { clearSmsBackgroundJobs } from "./smsBackgroundState";
 
-const API_URL = (process.env.EXPO_PUBLIC_API_URL || "").replace(/\/+$/, "");
+export const API_URL = (process.env.EXPO_PUBLIC_API_URL || "").replace(/\/+$/, "");
 export const isApiConfigured = Boolean(API_URL);
 if (API_URL) injectWebPreconnect(API_URL);
+
+type IosSmsBridgeNative = {
+  configureAuth(apiBaseUrl: string, authToken: string): Promise<boolean>;
+  clearAuth(): Promise<boolean>;
+};
+const IosSmsBridge = NativeModules.IosSmsBridge as IosSmsBridgeNative | undefined;
+
+function syncIosShortcutAuth(token: string | null) {
+  if (Platform.OS !== "ios" || !IosSmsBridge) return;
+  if (token && API_URL) void IosSmsBridge.configureAuth(API_URL, token).catch(() => {});
+  else void IosSmsBridge.clearAuth().catch(() => {});
+}
 
 const TOKEN_KEY = "finsight.api.token";
 const WORKSPACE_CACHE_KEY = "finsight.api.workspace.v1";
@@ -47,10 +60,12 @@ export async function getAuthToken(): Promise<string | null> {
   if (tokenCache !== undefined) return tokenCache;
   const s = await storage();
   tokenCache = s ? await s.getItem(TOKEN_KEY) : null;
+  if (tokenCache) syncIosShortcutAuth(tokenCache);
   return tokenCache;
 }
 export async function setAuthToken(token: string | null) {
   tokenCache = token;
+  syncIosShortcutAuth(token);
   const s = await storage();
   if (!s) return;
   if (token) await s.setItem(TOKEN_KEY, token);
@@ -177,22 +192,35 @@ export async function apiPreviewSms(
   messages: SmsInboxMessage[],
   onProgress?: (processed: number, total: number, backgroundNotificationsAvailable?: boolean) => void,
   onJobStarted?: (jobId: string) => Promise<void> | void,
+  signal?: AbortSignal,
 ): Promise<SmsPreview> {
   const job = await request<Pick<SmsPreviewJob, "job_id" | "status" | "total">>("/api/sms/preview", { method: "POST", body: { messages } });
   await onJobStarted?.(job.job_id);
   onProgress?.(0, job.total);
-  return apiWaitForSmsPreview(job.job_id, job.total, onProgress);
+  return apiWaitForSmsPreview(job.job_id, job.total, onProgress, signal, job.status === "completed" ? 0 : 1500);
 }
 
 export function apiGetSmsPreviewJob(jobId: string): Promise<SmsPreviewJob> {
   return request<SmsPreviewJob>(`/api/sms/preview/${encodeURIComponent(jobId)}`);
 }
 
-async function apiWaitForSmsPreview(jobId: string, total: number, onProgress?: (processed: number, total: number, backgroundNotificationsAvailable?: boolean) => void): Promise<SmsPreview> {
+function abortError() {
+  return Object.assign(new Error("Polling aborted"), { name: "AbortError" });
+}
+
+export async function apiWaitForSmsPreview(
+  jobId: string,
+  total: number,
+  onProgress?: (processed: number, total: number, backgroundNotificationsAvailable?: boolean) => void,
+  signal?: AbortSignal,
+  initialDelayMs = 1500,
+): Promise<SmsPreview> {
   const deadline = Date.now() + 30 * 60 * 1000;
-  let pollDelay = 1500;
+  let pollDelay = initialDelayMs;
   while (Date.now() < deadline) {
-    await sleep(pollDelay);
+    if (signal?.aborted) throw abortError();
+    if (pollDelay > 0) await sleep(pollDelay);
+    if (signal?.aborted) throw abortError();
     let status: SmsPreviewJob;
     try {
       status = await apiGetSmsPreviewJob(jobId);
@@ -200,7 +228,7 @@ async function apiWaitForSmsPreview(jobId: string, total: number, onProgress?: (
       const statusCode = error?.status;
       if ([400, 401, 403, 404].includes(statusCode)) throw error;
       // Render cold starts and temporary proxy errors should not discard a live job.
-      pollDelay = Math.min(15000, Math.max(error?.retryAfterSeconds ? error.retryAfterSeconds * 1000 : 0, pollDelay * 2));
+      pollDelay = Math.min(15000, Math.max(error?.retryAfterSeconds ? error.retryAfterSeconds * 1000 : 0, Math.max(1500, pollDelay) * 2));
       onProgress?.(0, total);
       continue;
     }

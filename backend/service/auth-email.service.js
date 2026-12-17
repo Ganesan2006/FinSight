@@ -12,6 +12,7 @@ async function sendAuthEmail(to, subject, html) {
     method: "POST",
     headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({ from: AUTH_EMAIL_FROM, to: [to], subject, html }),
+    signal: AbortSignal.timeout(10000),
   });
   if (!response.ok) throw new Error("Email delivery failed. Please try again later.");
 }

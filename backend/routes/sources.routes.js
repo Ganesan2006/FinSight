@@ -42,31 +42,7 @@ router.post("/sources/connect", requireAuth, async (req, res) => {
       meta: { note: entry.active ? "Connected from account settings" : "Option shown for roadmap — integration pending credentials", hasKey: Boolean(apiKey) },
     });
 
-    let importResult = null;
-    if (kind === "broker" && entry.active) {
-      // Groww: live fetch hook when GROWW_API_KEY is configured server-side.
-      // Without it we still store the connection row (no dummy data).
-      if (process.env.GROWW_API_KEY) {
-        try {
-          const g = await fetch(`https://api.groww.in/v1/holdings?api_key=${process.env.GROWW_API_KEY}`);
-          if (g.ok) {
-            const json = await g.json();
-            for (const h of json.holdings || []) {
-              const extId = "groww-" + (h.isin || h.name);
-              const existing = await db.list("investments", req.user.sub);
-              const match = existing.find((x) => x.external_id === extId);
-              const payload = { asset_name: h.name, type: "Stocks", invested_amount: Number(h.avgCost || 0) * Number(h.qty || 0), current_value: Number(h.ltp || 0) * Number(h.qty || 0), external_id: extId };
-              if (match) await db.update("investments", match.id, payload);
-              else await db.insert("investments", { user_id: req.user.sub, ...payload });
-            }
-            importResult = { source: "groww-live", imported: (json.holdings || []).length };
-          }
-        } catch (e) { console.warn("[groww]", e.message); }
-      }
-      if (!importResult) importResult = { source: "groww-key-pending", imported: 0, note: "Connection saved. Set GROWW_API_KEY in backend/.env to pull live holdings." };
-    } else {
-      importResult = { source: "option-only", imported: 0, note: `${entry.label} is listed as an option; integration unlocks with credentials.` };
-    }
+    const importResult = { source: "option-only", imported: 0, note: `${entry.label} is listed as an option; integration unlocks with credentials.` };
     res.json({ ok: true, row, importResult });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });

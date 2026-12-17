@@ -72,11 +72,7 @@ function isoFromMs(ms: number): string {
 // Each goal gets min(required, pool), pool = available savings this month.
 export function analyzeGoals(goals: PlanGoal[], availableSavings: number, nowMs: number = Date.now(), scenario?: ScenarioInput): Analysis {
   const extra = Math.max(0, scenario?.extraMonthly || 0);
-  const freed = Math.max(0, Math.min(100, scenario?.cutPercent || 0)) / 100;
-  const available = Math.max(0, availableSavings * (1 - freed) + freed * Math.max(0, availableSavings) + extra);
-  // note: cutting spending doesn't change savings here unless caller passes spent; we keep it simple:
-  // available stays availableSavings + extra. cutPercent is applied by caller via modified inputs.
-
+  // Callers adjust base savings for cutPercent using monthlySpend; extraMonthly is added once here.
   const sorted = [...goals].sort((a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || new Date(a.date).getTime() - new Date(b.date).getTime());
 
   let pool = Math.max(0, availableSavings + extra);

@@ -1,12 +1,21 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Alert, Platform, Pressable, Text, View } from "react-native";
 import type { Engine } from "../../lib/engine";
-import { previewRecentSms } from "../../lib/smsImport";
+import { previewRecentSms, type SmsScanResult } from "../../lib/smsImport";
 import * as rest from "../../lib/restClient";
 import type { SmsCandidate, SmsInboxMessage } from "../../lib/restClient";
 import { Chips, Field, PrimaryButton, type Ctx } from "../glass/primitives";
 import { WebSpinner } from "../web/WebSpinner";
-import { clearSmsPendingReview, getSmsPendingReview } from "../../lib/smsBackgroundState";
+import {
+  clearSmsPendingReview,
+  consumeAndroidCompletedReviews,
+  consumeIosShortcutMessages,
+  getIosShortcutJobIds,
+  getSmsBackgroundJobs,
+  getSmsPendingReview,
+  removeSmsBackgroundJob,
+  saveSmsPendingReview,
+} from "../../lib/smsBackgroundState";
 
 export const SMS_CREATE_ACCOUNT = "__create_sms_account__";
 
@@ -53,6 +62,7 @@ export const suggestedSmsAccountId = (
 export type ReviewableSmsCandidate = SmsCandidate & {
   selected: boolean;
   account_id: string;
+  amountText?: string;
   commit_error?: string;
 };
 
@@ -61,8 +71,27 @@ export function useSmsImportFlow(E: Engine) {
   const [smsMessage, setSmsMessage] = useState("");
   const [smsCandidates, setSmsCandidates] = useState<ReviewableSmsCandidate[]>([]);
   const [smsScanSummary, setSmsScanSummary] = useState("");
+  const [olderBeforeTimestamp, setOlderBeforeTimestamp] = useState<number | null>(null);
+  const pollAbortRef = useRef<AbortController | null>(null);
+  const pendingSummaryRef = useRef<{ jobId: string; scanned: number; duplicates: number; ignored: number; retryable?: number; errors?: string[] } | null>(null);
 
-  const applyPreviewResult = (result: rest.SmsPreview) => {
+  const formatScanProgress = (processed: number, total: number, backgroundNotificationsAvailable?: boolean) =>
+    processed > 0
+      ? `Parsing messages ${processed} of ${total}… You can safely leave the app.`
+      : backgroundNotificationsAvailable
+      ? "The scan is queued. You can leave the app; background workers will notify you when it finishes."
+      : "The scan is queued. You can leave the app and reopen it anytime to view results.";
+
+  const applyPreviewResult = (result: SmsScanResult, jobId = "pending") => {
+    pendingSummaryRef.current = {
+      jobId,
+      scanned: result.scanned,
+      duplicates: result.duplicates,
+      ignored: result.ignored,
+      retryable: result.retryable,
+      errors: result.errors,
+    };
+    setOlderBeforeTimestamp(result.hasMore && result.nextBeforeTimestamp ? result.nextBeforeTimestamp : null);
     setSmsCandidates(
       result.candidates.map((candidate) => {
         const suffix = lastFour(candidate.account_mask);
@@ -71,16 +100,20 @@ export function useSmsImportFlow(E: Engine) {
           ...normalized,
           selected: true,
           account_id: suggestedSmsAccountId(normalized, E.accounts),
+          amountText: String(normalized.amount),
           commit_error: undefined,
         };
       }),
     );
-    setSmsScanSummary(`${result.scanned} scanned · ${result.duplicates} already imported · ${result.ignored} ignored${result.retryable ? ` · ${result.retryable} need retry` : ""}`);
+    const rawInfo = result.scannedRaw && result.scannedRaw > result.scanned ? ` (${result.scannedRaw} inbox checked)` : "";
+    setSmsScanSummary(`${result.scanned} matched${rawInfo} · ${result.duplicates} already imported · ${result.ignored} ignored${result.retryable ? ` · ${result.retryable} need retry` : ""}`);
     setSmsMessage(
       result.retryable
         ? `${result.errors?.[0] || "Some messages could not be parsed right now."} Your successful results are saved temporarily; retry the scan shortly for the remaining messages.`
         : result.candidates.length
         ? "Review each account match. A unique last-four match is selected automatically. If no account matches and a suffix is available, a masked account is created on import; without a suffix, choose an existing account."
+        : result.hasMore
+        ? "No new transaction candidates in this page. Tap Scan older SMS to check earlier messages."
         : "No new transaction candidates were found.",
     );
   };
@@ -88,33 +121,131 @@ export function useSmsImportFlow(E: Engine) {
   useEffect(() => {
     if (!E.profileLoaded) return;
     let cancelled = false;
-    void getSmsPendingReview().then((pending) => {
-      if (!cancelled && pending?.result && typeof pending.result === "object" && "candidates" in pending.result) {
-        applyPreviewResult(pending.result as rest.SmsPreview);
-      }
-    });
-    return () => { cancelled = true; };
-  }, [E.profileLoaded]);
+    const controller = new AbortController();
+    pollAbortRef.current = controller;
 
-  const syncSms = async () => {
+    void (async () => {
+      const nativeCompleted = await consumeAndroidCompletedReviews();
+      const latestCompleted = nativeCompleted[nativeCompleted.length - 1];
+      if (!cancelled && latestCompleted) {
+        await Promise.all(nativeCompleted.map((entry) => removeSmsBackgroundJob(entry.jobId)));
+        if (latestCompleted.result && typeof latestCompleted.result === "object" && "candidates" in latestCompleted.result) {
+          const preview = latestCompleted.result as rest.SmsPreview;
+          if (preview.candidates.length) {
+            await saveSmsPendingReview({ jobId: latestCompleted.jobId, result: preview });
+          }
+          applyPreviewResult(preview, latestCompleted.jobId);
+          return;
+        }
+        if (latestCompleted.status === "failed") {
+          setSmsMessage(latestCompleted.error || "SMS preview failed. Please try again.");
+          return;
+        }
+      }
+
+      const pending = await getSmsPendingReview();
+      if (!cancelled && pending?.result && typeof pending.result === "object" && "candidates" in pending.result) {
+        applyPreviewResult(pending.result as rest.SmsPreview, pending.jobId);
+        return;
+      }
+      if (!E.cloud) return;
+
+      const offlineShortcuts = await consumeIosShortcutMessages<SmsInboxMessage>();
+      if (!cancelled && offlineShortcuts.length) {
+        setSmsBusy(true);
+        try {
+          const result = await rest.apiPreviewSms(
+            offlineShortcuts,
+            (processed, total) => { if (!cancelled) setSmsMessage(formatScanProgress(processed, total, true)); },
+            undefined,
+            controller.signal,
+          );
+          if (!cancelled) {
+            if (result.candidates.length) await saveSmsPendingReview({ jobId: "ios-shortcut", result });
+            applyPreviewResult(result, "ios-shortcut");
+            return;
+          }
+        } catch (error: any) {
+          if (!cancelled && error?.name !== "AbortError") setSmsMessage(error?.message || "Could not sync Apple Shortcut SMS.");
+        } finally {
+          if (!cancelled) setSmsBusy(false);
+        }
+      }
+
+      const [jobs, shortcutJobIds] = await Promise.all([getSmsBackgroundJobs(), getIosShortcutJobIds()]);
+      const latestJobId = shortcutJobIds[shortcutJobIds.length - 1] || jobs[jobs.length - 1]?.jobId;
+      if (!latestJobId || cancelled) return;
+      try {
+        const state = await rest.apiGetSmsPreviewJob(latestJobId);
+        if (cancelled) return;
+        if (state.status === "failed") {
+          await removeSmsBackgroundJob(latestJobId);
+          setSmsMessage(state.error || "SMS preview failed. Please try again.");
+          return;
+        }
+        if (state.status === "completed" && state.result) {
+          await removeSmsBackgroundJob(latestJobId);
+          if (state.result.candidates.length) {
+            await saveSmsPendingReview({ jobId: latestJobId, result: state.result });
+          }
+          applyPreviewResult(state.result, latestJobId);
+          return;
+        }
+        setSmsBusy(true);
+        setSmsMessage(formatScanProgress(state.processed, state.total, true));
+        const result = await rest.apiWaitForSmsPreview(
+          latestJobId,
+          state.total,
+          (processed, total) => { if (!cancelled) setSmsMessage(formatScanProgress(processed, total, true)); },
+          controller.signal,
+        );
+        if (cancelled) return;
+        await removeSmsBackgroundJob(latestJobId);
+        if (result.candidates.length) await saveSmsPendingReview({ jobId: latestJobId, result });
+        applyPreviewResult(result, latestJobId);
+      } catch (error: any) {
+        if (cancelled || error?.name === "AbortError") return;
+        if ([400, 401, 403, 404].includes(error?.status)) {
+          await removeSmsBackgroundJob(latestJobId);
+        } else {
+          setSmsMessage(error?.message || "Could not resume SMS scan.");
+        }
+      } finally {
+        if (!cancelled) setSmsBusy(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [E.profileLoaded, E.cloud]);
+
+  const runAndroidScan = async (beforeTimestamp?: number) => {
+    pollAbortRef.current?.abort();
+    const controller = new AbortController();
+    pollAbortRef.current = controller;
     setSmsBusy(true);
     setSmsMessage("");
     try {
       await clearSmsPendingReview();
-      const result = await previewRecentSms((processed, total, backgroundNotificationsAvailable) => {
-        setSmsMessage(processed > 0
-          ? `Parsing messages ${processed} of ${total}… This can take a few minutes.`
-          : backgroundNotificationsAvailable
-          ? "The scan is queued. You can leave the app; Android will check in the background and notify you when it finishes."
-          : "The scan is queued. Keep the app open to review when parsing finishes; background notification permission is unavailable.");
-      });
+      const result = await previewRecentSms(
+        (processed, total, backgroundNotificationsAvailable) => {
+          setSmsMessage(formatScanProgress(processed, total, backgroundNotificationsAvailable));
+        },
+        controller.signal,
+        beforeTimestamp ? { beforeTimestamp } : undefined,
+      );
       applyPreviewResult(result);
     } catch (error: any) {
-      setSmsMessage(error?.message || "Could not import SMS messages.");
+      if (error?.name !== "AbortError") setSmsMessage(error?.message || "Could not import SMS messages.");
     } finally {
       setSmsBusy(false);
     }
   };
+
+  const syncSms = () => runAndroidScan();
+  const scanOlderSms = () => (olderBeforeTimestamp ? runAndroidScan(olderBeforeTimestamp) : Promise.resolve());
 
   const parsePastedSms = async (rawText: string) => {
     const chunks = rawText
@@ -126,9 +257,13 @@ export function useSmsImportFlow(E: Engine) {
       setSmsMessage("Paste at least one payment SMS message to parse.");
       return;
     }
+    pollAbortRef.current?.abort();
+    const controller = new AbortController();
+    pollAbortRef.current = controller;
     setSmsBusy(true);
     setSmsMessage("");
     try {
+      await clearSmsPendingReview();
       const now = Date.now();
       const tzOffset = -new Date(now).getTimezoneOffset();
       const messages: SmsInboxMessage[] = chunks.map((body, idx) => ({
@@ -138,12 +273,17 @@ export function useSmsImportFlow(E: Engine) {
         timestamp: now - idx * 60000,
         timezone_offset_minutes: tzOffset,
       }));
-      const result = await rest.apiPreviewSms(messages, (processed, total) => {
-        setSmsMessage(processed > 0 ? `Parsing messages ${processed} of ${total}…` : "Starting SMS parser…");
-      });
+      const result = await rest.apiPreviewSms(
+        messages,
+        (processed, total) => {
+          setSmsMessage(processed > 0 ? `Parsing messages ${processed} of ${total}…` : "Starting SMS parser…");
+        },
+        undefined,
+        controller.signal,
+      );
       applyPreviewResult(result);
     } catch (error: any) {
-      setSmsMessage(error?.message || "Could not parse the pasted SMS message.");
+      if (error?.name !== "AbortError") setSmsMessage(error?.message || "Could not parse the pasted SMS message.");
     } finally {
       setSmsBusy(false);
     }
@@ -188,23 +328,36 @@ export function useSmsImportFlow(E: Engine) {
     setSmsBusy(true);
     try {
       const result = await rest.apiCommitSms(
-        selected.map(({ selected: _selected, commit_error: _commitError, ...candidate }) => ({
+        selected.map(({ selected: _selected, commit_error: _commitError, amountText: _amountText, ...candidate }) => ({
           ...candidate,
           account_id: candidate.account_id === SMS_CREATE_ACCOUNT ? null : candidate.account_id || null,
         })),
       );
-      await clearSmsPendingReview();
       await E.refreshCloud();
       const failed = new Map((result.errors || []).map((item) => [item.fingerprint, item.error]));
-      setSmsCandidates((items) =>
-        items
-          .filter((item) => !item.selected || failed.has(item.fingerprint))
-          .map((item) => ({ ...item, commit_error: failed.get(item.fingerprint) })),
-      );
+      const remaining = smsCandidates
+        .filter((item) => !item.selected || failed.has(item.fingerprint))
+        .map((item) => ({ ...item, commit_error: failed.get(item.fingerprint) }));
+      setSmsCandidates(remaining);
+      if (remaining.length) {
+        const meta = pendingSummaryRef.current;
+        await saveSmsPendingReview({
+          jobId: meta?.jobId || "pending",
+          result: {
+            scanned: meta?.scanned ?? remaining.length,
+            duplicates: (meta?.duplicates ?? 0) + Number(result.duplicates || 0),
+            ignored: meta?.ignored ?? 0,
+            retryable: meta?.retryable,
+            errors: meta?.errors,
+            candidates: remaining.map(({ selected: _s, commit_error: _e, amountText: _a, ...c }) => c),
+          },
+        });
+      } else {
+        await clearSmsPendingReview();
+      }
       const created = result.created_accounts?.length ? ` · created ${result.created_accounts.map((account) => account.name).join(", ")}` : "";
-      const pendingCount = smsCandidates.filter((item) => !item.selected || failed.has(item.fingerprint)).length;
       setSmsMessage(
-        `${result.imported} imported · ${result.duplicates} already imported${created}.${failed.size ? ` ${failed.size} need account/detail review.` : ""}${pendingCount > failed.size ? ` ${pendingCount - failed.size} left unselected.` : ""}${result.historyWarning ? ` ${result.historyWarning}` : ""}`,
+        `${result.imported} imported · ${result.duplicates} already imported${created}.${failed.size ? ` ${failed.size} need account/detail review.` : ""}${remaining.length > failed.size ? ` ${remaining.length - failed.size} left unselected.` : ""}${result.historyWarning ? ` ${result.historyWarning}` : ""}`,
       );
     } catch (error: any) {
       setSmsMessage(error?.message || "Could not save the selected transactions.");
@@ -220,10 +373,24 @@ export function useSmsImportFlow(E: Engine) {
     smsCandidates,
     setSmsCandidates,
     smsScanSummary,
+    hasMoreOlderSms: Boolean(olderBeforeTimestamp),
     syncSms,
+    scanOlderSms,
     parsePastedSms,
     commitSms,
   };
+}
+
+export function IosShortcutBridgeCard({ ctx }: { ctx: Ctx }) {
+  if (Platform.OS !== "ios") return null;
+  return (
+    <View style={[ctx.s.cat, { borderTopWidth: 1, borderTopColor: ctx.T.edge, marginTop: 10, paddingTop: 10 }]}>
+      <Text style={ctx.s.title}>Apple Shortcuts SMS Bridge (iOS 16+)</Text>
+      <Text style={[ctx.s.meta, { marginTop: 4, lineHeight: 15 }]}>
+        In Apple Shortcuts → Automation → + → Message (contains e.g. debited/credited/spent) → Run &ldquo;Log Payment SMS&rdquo; in FinSight. Incoming alerts queue automatically for review here.
+      </Text>
+    </View>
+  );
 }
 
 export function SmsReviewList({
@@ -234,6 +401,8 @@ export function SmsReviewList({
   smsCandidates,
   setSmsCandidates,
   smsScanSummary,
+  hasMoreOlderSms,
+  scanOlderSms,
   commitSms,
 }: {
   E: Engine;
@@ -243,12 +412,14 @@ export function SmsReviewList({
   smsCandidates: ReviewableSmsCandidate[];
   setSmsCandidates: React.Dispatch<React.SetStateAction<ReviewableSmsCandidate[]>>;
   smsScanSummary: string;
+  hasMoreOlderSms?: boolean;
+  scanOlderSms?: () => Promise<void>;
   commitSms: (approved?: boolean) => Promise<void>;
 }) {
   return (
     <>
       {smsBusy && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 }}>
+        <View accessibilityRole="progressbar" style={{ flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 }}>
           <WebSpinner label="Scanning payment messages" color={ctx.T.mint} />
           <Text style={ctx.s.meta}>{smsMessage || "Filtering and parsing payment alerts…"}</Text>
         </View>
@@ -256,13 +427,24 @@ export function SmsReviewList({
       {!!smsScanSummary && <Text style={[ctx.s.meta, { marginTop: 10 }]}>{smsScanSummary}</Text>}
       {smsCandidates.map((candidate, index) => (
         <View key={candidate.fingerprint} style={[ctx.s.cat, { borderTopWidth: 1, borderTopColor: ctx.T.edge, marginTop: 8, paddingTop: 10 }]}>
-          <Pressable onPress={() => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, selected: !item.selected } : item)))}>
+          <Pressable
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: candidate.selected }}
+            style={{ paddingVertical: 6 }}
+            onPress={() => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, selected: !item.selected } : item)))}
+          >
             <Text style={ctx.s.title}>{candidate.selected ? "☑" : "□"} {candidate.type.toUpperCase()} · {candidate.currency} {candidate.amount}</Text>
           </Pressable>
           <Text style={[ctx.s.meta, { marginBottom: 5 }]}>Transaction type</Text>
           <Chips ctx={ctx} options={["expense", "income"]} value={candidate.type} onChange={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, type: value as SmsCandidate["type"] } : item)))} />
           <Field ctx={ctx} label="Description" value={candidate.description} onChangeText={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, description: value } : item)))} />
-          <Field ctx={ctx} label="Amount" value={String(candidate.amount)} keyboardType="decimal-pad" onChangeText={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, amount: Number(value) } : item)))} />
+          <Field
+            ctx={ctx}
+            label="Amount"
+            value={candidate.amountText ?? String(candidate.amount)}
+            keyboardType="decimal-pad"
+            onChangeText={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, amountText: value, amount: Number(value) } : item)))}
+          />
           <Field ctx={ctx} label="Category" value={candidate.category} onChangeText={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, category: value } : item)))} />
           <Field
             ctx={ctx}
@@ -372,7 +554,12 @@ export function SmsReviewList({
           />
         </View>
       )}
-      {!!smsMessage && <Text accessibilityRole="alert" style={[ctx.s.help, { marginTop: 8 }]}>{smsMessage}</Text>}
+      {!!smsMessage && !smsBusy && <Text accessibilityLiveRegion="polite" style={[ctx.s.help, { marginTop: 8 }]}>{smsMessage}</Text>}
+      {hasMoreOlderSms && scanOlderSms && !smsBusy && (
+        <Pressable accessibilityRole="button" style={[ctx.s.ghostBtn, { marginTop: 8 }]} onPress={() => { void scanOlderSms(); }}>
+          <Text style={{ color: ctx.T.mint, fontSize: 11, fontWeight: "700" }}>Scan older SMS</Text>
+        </Pressable>
+      )}
     </>
   );
 }

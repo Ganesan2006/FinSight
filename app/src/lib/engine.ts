@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Platform, Share } from "react-native";
 import * as rest from "./restClient";
+import { localIsoDate } from "./format";
 import type { Priority } from "./goalEngine";
 import { preloadAppAssets, scheduleTask } from "./webScheduling";
 
@@ -31,7 +32,7 @@ export interface AccountReconciliation { id: string; account_id: string; system_
 export interface ExchangeRate { id: string; from_currency: string; to_currency: string; rate: number; effective_on: string }
 export interface ImportBatch { id: string; source: "csv" | "sms"; file_name?: string | null; rows_total: number; imported_count: number; duplicate_count: number; failed_count: number; errors: any[]; created_at: string }
 
-const iso = (offsetDays = 0) => { const d = new Date(); d.setDate(d.getDate() + offsetDays); return d.toISOString().slice(0, 10); };
+const iso = localIsoDate;
 const nextBillDate = (value: string, frequency: string) => {
   const d = new Date(`${value}T12:00:00`);
   if (frequency.toLowerCase() === "weekly") d.setDate(d.getDate() + 7);
@@ -43,7 +44,10 @@ const nextBillDate = (value: string, frequency: string) => {
     const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
     d.setDate(Math.min(day, lastDay));
   }
-  return d.toISOString().slice(0, 10);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const dateDay = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${dateDay}`;
 };
 const assetDbType: Record<string, string> = { "Mutual fund": "mutual_funds", Stocks: "stocks", Gold: "gold", FD: "fd", Crypto: "crypto", "Real estate": "real_estate", PPF: "other" };
 
@@ -136,18 +140,6 @@ export function useAppEngine() {
     setTimeout(() => setToast(""), 3200);
   };
 
-  const hydrate = (w: any) => {
-    setProfile(w.profile);
-    setAccounts(w.accounts || []);
-    setTx(w.transactions || w.tx || []);
-    setDues(w.dues || []);
-    setAssets(w.investments || w.assets || []);
-    setGoals(w.goals || []);
-    setBills(w.bills || []);
-    setCategories(w.categories || []);
-    setMonthlyIncome(w.monthlyIncome || 0);
-  };
-
   // ---------- derived metrics ----------
   const today = new Date();
   const currentMonthKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
@@ -193,7 +185,8 @@ export function useAppEngine() {
     income: summary.income + item.income * (item.rate || 0), spent: summary.spent + item.spent * (item.rate || 0),
   }), { income: 0, spent: 0 }) : null;
   const currentPeriodStart = `${currentMonthKey}-01`;
-  const currentPeriodEnd = new Date(Date.UTC(today.getFullYear(), today.getMonth() + 1, 1)).toISOString().slice(0, 10);
+  const nextMonth = new Date(today.getFullYear(), today.getMonth() + 1, 1);
+  const currentPeriodEnd = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, "0")}-01`;
   const budgetProgress = budgets.filter((item) => item.period_start === currentPeriodStart).map((budget) => {
     const transactionSpend = tx.filter((item) => item.kind === "expense" && item.category === budget.category && item.currency === budget.currency && item.date >= currentPeriodStart && item.date < currentPeriodEnd).reduce((sum, item) => sum + item.amount, 0);
     const unpaidBillSpend = Object.entries(billPayments).reduce((sum, [billId, payments]) => {

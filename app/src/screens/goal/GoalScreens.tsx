@@ -157,12 +157,13 @@ export function GoalDetailScreen({ E, ctx }: ScreenProps) {
 // ---------------- Goal Conflict Analysis (⭐ core feature) ----------------
 export function GoalConflictScreen({ E, ctx }: ScreenProps) {
   const [scenario, setScenario] = useState<ScenarioInput>({});
-  const savings = useMemo(() => {
+  const savingsBase = useMemo(() => {
     const cut = Math.max(0, Math.min(100, scenario.cutPercent || 0)) / 100;
-    return Math.max(0, E.availableSavings + E.spent * cut + Math.max(0, scenario.extraMonthly || 0));
-  }, [E.availableSavings, E.spent, scenario]);
+    return Math.max(0, E.availableSavings + E.spent * cut);
+  }, [E.availableSavings, E.spent, scenario.cutPercent]);
   const selectedGoals = E.goals.filter((g) => g.currency === E.currency);
-  const analysis = useMemo(() => analyzeGoals(selectedGoals, savings), [selectedGoals, savings]);
+  const analysis = useMemo(() => analyzeGoals(selectedGoals, savingsBase, Date.now(), scenario), [selectedGoals, savingsBase, scenario]);
+  const savings = analysis.available;
   return (
     <>
       <Header ctx={ctx} title="Goal planning" sub="Conflict detector · prioritization · realistic timelines." />
@@ -275,10 +276,11 @@ export function GoalScenarioScreen({ E, ctx }: ScreenProps) {
     extendFlexible: Number(extend) || 0,
     reduceImportant: stretch,
   };
-  const savings = Math.max(0, E.availableSavings + E.spent * (Math.min(100, Number(cut) || 0) / 100) + (Number(extra) || 0));
+  const savingsBase = Math.max(0, E.availableSavings + E.spent * (Math.max(0, Math.min(100, Number(cut) || 0)) / 100));
   const selectedGoals = E.goals.filter((g) => g.currency === E.currency);
   const base = useMemo(() => analyzeGoals(selectedGoals, E.availableSavings), [selectedGoals, E.availableSavings]);
-  const whatIf = useMemo(() => analyzeGoals(selectedGoals, savings, Date.now(), scenario), [selectedGoals, savings, JSON.stringify(scenario)]);
+  const whatIf = useMemo(() => analyzeGoals(selectedGoals, savingsBase, Date.now(), scenario), [selectedGoals, savingsBase, JSON.stringify(scenario)]);
+  const savings = whatIf.available;
   return (
     <>
       <Header ctx={ctx} title="What-if scenario" sub="Simulate changes before committing to them." />

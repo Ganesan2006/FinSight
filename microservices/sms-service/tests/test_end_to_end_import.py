@@ -80,31 +80,24 @@ class TestEndToEndImport(unittest.TestCase):
             },
         ]
 
-        response = self.client.post("/api/sms/import", json={"messages": messages}, headers=self.headers)
-        self.assertEqual(response.status_code, 200, f"Error: {response.text}")
-        data = response.json()
+        response = self.client.post("/api/sms/preview", json={"messages": messages}, headers=self.headers)
+        self.assertEqual(response.status_code, 202, f"Error: {response.text}")
+        job_id = response.json()["job_id"]
 
-        print("\n--- Pipeline Import Summary ---")
-        print(f"Scanned: {data['scanned']}")
-        print(f"Imported Tx: {data['imported']}")
-        print(f"Bills Detected: {len(data['bills'])}")
-        print(f"Subscriptions Detected: {len(data['subscriptions'])}")
-        print(f"Ignored Noise: {data['ignored']}")
-        print(f"Duplicates: {data['duplicates']}")
+        data = None
+        for _ in range(30):
+            poll = self.client.get(f"/api/sms/preview/{job_id}", headers=self.headers)
+            self.assertEqual(poll.status_code, 200, f"Error: {poll.text}")
+            body = poll.json()
+            if body["status"] in ("completed", "failed"):
+                data = body.get("result")
+                break
+            time.sleep(1.0)
 
+        self.assertIsNotNone(data, "SMS preview job did not finish in time")
         self.assertEqual(data["scanned"], 6)
-        # 2 noise messages ignored (OTP and Promo)
         self.assertGreaterEqual(data["ignored"], 2)
-        # Transactions imported
-        self.assertGreaterEqual(data["imported"], 2)
-        # Bills detected
-        self.assertGreaterEqual(len(data["bills"]), 1)
-        # Test Deduplication on re-import
-        re_response = self.client.post("/api/sms/import", json={"messages": messages}, headers=self.headers)
-        self.assertEqual(re_response.status_code, 200)
-        re_data = re_response.json()
-        print(f"Re-import duplicates: {re_data['duplicates']}")
-        self.assertGreaterEqual(re_data["duplicates"], 2)
+        self.assertGreaterEqual(len(data["candidates"]), 2)
 
 
 if __name__ == "__main__":

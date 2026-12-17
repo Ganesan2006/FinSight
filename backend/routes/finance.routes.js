@@ -5,6 +5,11 @@ const { ownedAccount } = require("../service/accounts.service");
 const { PLANS } = require("../service/catalogs");
 
 const router = express.Router();
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+router.param("id", (req, res, next, value) => {
+  if (!UUID_RE.test(String(value || ""))) return res.status(400).json({ error: "Invalid record ID." });
+  next();
+});
 const isValidIsoDate = (value) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ""))) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
@@ -23,7 +28,6 @@ const ENTITIES = {
   categories: ["name", "type", "budget_limit"],
   due_payments: ["due_id", "amount", "currency", "note", "date"],
   budgets: ["category", "period_start", "amount", "currency", "rollover_enabled", "carry_in"],
-  connected_sources: ["kind", "provider", "label", "status", "meta"],
 };
 
 // ============================================================
@@ -78,7 +82,7 @@ router.get("/transactions/page", requireAuth, async (req, res) => {
     const accountId = String(req.query.accountId || "");
     if (type && !["income", "expense", "transfer"].includes(type)) return res.status(400).json({ error: "Choose a valid transaction type." });
     if (source && !["manual", "csv", "sms", "bill_payment"].includes(source)) return res.status(400).json({ error: "Choose a valid transaction source." });
-    if (accountId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(accountId)) return res.status(400).json({ error: "Choose a valid account." });
+    if (accountId && !UUID_RE.test(accountId)) return res.status(400).json({ error: "Choose a valid account." });
     const result = await db.listTransactionPage(req.user.sub, {
       page, limit, startDate, endDate, type, category, source,
       accountId, search: String(req.query.search || ""),
@@ -128,15 +132,15 @@ for (const [entity, fields] of Object.entries(ENTITIES)) {
 
   router.post(`/${entity}`, requireAuth, async (req, res) => {
     try {
-      if (table === "accounts" || table === "goals") {
+      if (table === "accounts") {
         const subscription = await db.getSubscription(req.user.sub);
         const currentPlan = PLANS.find((item) => item.id === subscription.plan) || PLANS[0];
-        const limit = currentPlan.limits[table];
+        const limit = currentPlan.limits.accounts;
         if (limit !== null && limit !== undefined) {
-          const existing = await db.list(table, req.user.sub);
+          const existing = await db.list("accounts", req.user.sub);
           if (existing.length >= limit) return res.status(403).json({
             code: "PLAN_LIMIT_REACHED",
-            error: `${currentPlan.name} includes up to ${limit} ${table}. Paid upgrades are not available yet.`,
+            error: `${currentPlan.name} includes up to ${limit} accounts. Paid upgrades are not available yet.`,
           });
         }
       }
@@ -185,10 +189,11 @@ for (const [entity, fields] of Object.entries(ENTITIES)) {
       }
       if (["dues", "investments", "goals", "due_payments", "investment_transactions", "goal_contributions"].includes(table)) {
         let parentCurrency;
+        let parentDue = null;
         if (table === "due_payments") {
-          const due = await db.byId("dues", row.due_id);
-          if (!due || due.user_id !== req.user.sub) return res.status(400).json({ error: "Choose a due that belongs to your profile." });
-          parentCurrency = due.currency;
+          parentDue = await db.byId("dues", row.due_id);
+          if (!parentDue || parentDue.user_id !== req.user.sub) return res.status(400).json({ error: "Choose a due that belongs to your profile." });
+          parentCurrency = parentDue.currency;
         } else if (table === "investment_transactions") {
           const investment = await db.byId("investments", row.investment_id);
           if (!investment || investment.user_id !== req.user.sub) return res.status(400).json({ error: "Choose an investment that belongs to your profile." });
@@ -201,15 +206,37 @@ for (const [entity, fields] of Object.entries(ENTITIES)) {
         row.currency = String(row.currency || parentCurrency || "INR").toUpperCase();
         if (!/^[A-Z]{3}$/.test(row.currency)) return res.status(400).json({ error: "Choose a valid three-letter currency code." });
         if (parentCurrency && row.currency !== parentCurrency) return res.status(400).json({ error: "Payment currency must match the related record." });
+        if (table === "goals") {
+          if (!String(row.name || "").trim() || !Number.isFinite(Number(row.target_amount)) || !(Number(row.target_amount) > 0)
+            || !Number.isFinite(Number(row.current_amount ?? 0)) || Number(row.current_amount ?? 0) < 0
+            || !isValidIsoDate(String(row.target_date || ""))) {
+            return res.status(400).json({ error: "Enter a goal name, valid target amount, and target date." });
+          }
+          try {
+            const createdGoal = await db.rpc("create_limited_goal", {
+              p_user_id: req.user.sub,
+              p_name: String(row.name).trim(),
+              p_target_amount: Number(row.target_amount),
+              p_current_amount: Number(row.current_amount ?? 0),
+              p_currency: row.currency,
+              p_target_date: row.target_date,
+              p_priority: ["essential", "important", "flexible"].includes(String(row.priority || "").toLowerCase()) ? String(row.priority).toLowerCase() : "important",
+            });
+            return res.json(createdGoal);
+          } catch (goalErr) {
+            const match = /^PLAN_LIMIT_REACHED:(\d+)$/.exec(String(goalErr?.message || ""));
+            if (match) return res.status(403).json({ code: "PLAN_LIMIT_REACHED", error: `Your current plan includes up to ${match[1]} goals. Paid upgrades are not available yet.` });
+            throw goalErr;
+          }
+        }
         if (["due_payments", "investment_transactions", "goal_contributions"].includes(table)) {
           if (!Number.isFinite(Number(row.amount)) || !(Number(row.amount) > 0)) return res.status(400).json({ error: "Enter a finite amount greater than zero." });
           row.date = String(row.date || new Date().toISOString().slice(0, 10));
           if (!isValidIsoDate(row.date)) return res.status(400).json({ error: "Enter a valid payment date." });
           if (table === "due_payments") {
-            const payments = await db.list("due_payments", req.user.sub);
-            const alreadyPaid = payments.filter((item) => item.due_id === row.due_id).reduce((sum, item) => sum + Number(item.amount), 0);
-            const due = await db.byId("dues", row.due_id);
-            if (alreadyPaid + Number(row.amount) > Number(due?.amount || 0)) return res.status(400).json({ error: "Payment cannot exceed the remaining due amount." });
+            const payments = await db.listDuePaymentsForDue(req.user.sub, row.due_id);
+            const alreadyPaid = payments.reduce((sum, item) => sum + Number(item.amount), 0);
+            if (alreadyPaid + Number(row.amount) > Number(parentDue?.amount || 0)) return res.status(400).json({ error: "Payment cannot exceed the remaining due amount." });
           }
         }
       }
@@ -219,16 +246,7 @@ for (const [entity, fields] of Object.entries(ENTITIES)) {
         const period = new Date(`${row.period_start}T00:00:00.000Z`);
         period.setUTCMonth(period.getUTCMonth() - 1);
         const previousStart = period.toISOString().slice(0, 10);
-        const previousEnd = row.period_start;
-        const [priorBudgets, transactions, payments, bills] = await Promise.all([
-          db.list("budgets", req.user.sub), db.list("transactions", req.user.sub),
-          db.list("bill_payments", req.user.sub), db.list("bills", req.user.sub),
-        ]);
-        const prior = priorBudgets.find((item) => item.category === row.category && item.currency === row.currency && item.period_start === previousStart);
-        let priorSpend = transactions.filter((item) => item.type === "expense" && item.category === row.category && item.currency === row.currency && item.date >= previousStart && item.date < previousEnd).reduce((sum, item) => sum + Number(item.amount), 0);
-        const billById = Object.fromEntries(bills.map((bill) => [bill.id, bill]));
-        priorSpend += payments.filter((payment) => !payment.transaction_id && payment.date >= previousStart && payment.date < previousEnd && billById[payment.bill_id]?.category === row.category && payment.currency === row.currency).reduce((sum, payment) => sum + Number(payment.amount), 0);
-        row.carry_in = prior?.rollover_enabled ? Number(prior.carry_in || 0) + Number(prior.amount) - priorSpend : 0;
+        row.carry_in = await db.getPreviousBudgetCarryIn(req.user.sub, row.category, row.currency, previousStart, row.period_start);
       }
       if (table === "exchange_rates") {
         row.from_currency = String(row.from_currency || "").toUpperCase();
@@ -238,19 +256,6 @@ for (const [entity, fields] of Object.entries(ENTITIES)) {
         if (!/^[A-Z]{3}$/.test(row.from_currency) || !/^[A-Z]{3}$/.test(row.to_currency)
           || row.from_currency === row.to_currency || !Number.isFinite(row.rate) || !(row.rate > 0) || !isValidIsoDate(row.effective_on)) {
           return res.status(400).json({ error: "Enter two different currency codes, a positive rate, and a valid effective date." });
-        }
-      }
-      if (["dues", "investments", "goals"].includes(table) && patch.currency !== undefined) {
-        const nextCurrency = String(patch.currency || "").toUpperCase();
-        if (!/^[A-Z]{3}$/.test(nextCurrency)) return res.status(400).json({ error: "Choose a valid three-letter currency code." });
-        if (nextCurrency !== row.currency) {
-          const childrenTable = table === "dues" ? "due_payments" : table === "investments" ? "investment_transactions" : "goal_contributions";
-          const parentField = table === "dues" ? "due_id" : table === "investments" ? "investment_id" : "goal_id";
-          const children = await db.list(childrenTable, req.user.sub);
-          if (children.some((item) => item[parentField] === row.id)) {
-            return res.status(409).json({ error: "Currency cannot change while payment or activity history is linked to this record." });
-          }
-          patch.currency = nextCurrency;
         }
       }
       const created = table === "transactions"
@@ -334,7 +339,15 @@ for (const [entity, fields] of Object.entries(ENTITIES)) {
           next.to_amount = Number(next.to_amount ?? next.amount);
           if (!Number.isFinite(Number(next.to_amount)) || !(Number(next.to_amount) > 0)) return res.status(400).json({ error: "Enter a finite amount received by the destination account." });
           if (next.to_currency !== next.currency && (!Number.isFinite(Number(next.exchange_rate)) || !(Number(next.exchange_rate) > 0))) return res.status(400).json({ error: "Enter the exchange rate for this cross-currency transfer." });
-          if (next.to_currency === next.currency) next.to_amount = Number(next.amount);
+          if (next.to_currency === next.currency) {
+            next.to_amount = Number(next.amount);
+            next.exchange_rate = null;
+          }
+        } else {
+          next.to_account_id = null;
+          next.to_amount = null;
+          next.to_currency = null;
+          next.exchange_rate = null;
         }
         patch.currency = next.currency;
         patch.to_amount = next.to_amount;
@@ -342,6 +355,20 @@ for (const [entity, fields] of Object.entries(ENTITIES)) {
         patch.exchange_rate = next.exchange_rate;
         const updated = await db.rpc("mutate_financial_transaction", { p_user_id: req.user.sub, p_transaction_id: req.params.id, p_action: "update", p_row: next });
         return res.json(updated);
+      }
+      if (["dues", "investments", "goals"].includes(table) && patch.currency !== undefined) {
+        const nextCurrency = String(patch.currency || "").toUpperCase();
+        if (!/^[A-Z]{3}$/.test(nextCurrency)) return res.status(400).json({ error: "Choose a valid three-letter currency code." });
+        if (nextCurrency !== row.currency) {
+          const children = table === "dues"
+            ? await db.listDuePaymentsForDue(req.user.sub, row.id)
+            : (await db.list(table === "investments" ? "investment_transactions" : "goal_contributions", req.user.sub))
+                .filter((item) => item[table === "investments" ? "investment_id" : "goal_id"] === row.id);
+          if (children.length) {
+            return res.status(409).json({ error: "Currency cannot change while payment or activity history is linked to this record." });
+          }
+        }
+        patch.currency = nextCurrency;
       }
       if (table === "exchange_rates") {
         const nextRate = { ...row, ...patch };
@@ -372,8 +399,8 @@ for (const [entity, fields] of Object.entries(ENTITIES)) {
         if (patch.amount !== undefined && (!Number.isFinite(Number(patch.amount)) || !(Number(patch.amount) > 0))) return res.status(400).json({ error: "Enter a finite amount greater than zero." });
         if (patch.date !== undefined && !isValidIsoDate(String(patch.date))) return res.status(400).json({ error: "Enter a valid payment date." });
         if (table === "due_payments") {
-          const dues = await db.list("due_payments", req.user.sub);
-          const otherPaid = dues.filter((item) => item.due_id === parent.id && item.id !== row.id).reduce((sum, item) => sum + Number(item.amount), 0);
+          const payments = await db.listDuePaymentsForDue(req.user.sub, parent.id);
+          const otherPaid = payments.filter((item) => item.id !== row.id).reduce((sum, item) => sum + Number(item.amount), 0);
           const nextAmount = Number(patch.amount ?? row.amount);
           if (otherPaid + nextAmount > Number(parent.amount)) return res.status(400).json({ error: "Payment cannot exceed the remaining due amount." });
         }

@@ -1,19 +1,37 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from supabase import Client
+from supabase import Client, create_client
 
-from app.groq_parser import parse_financial_sms, parse_financial_sms_batch
+from app.config import get_supabase_service_key, get_supabase_url
+from app.groq_parser import (
+    GroqTemporarilyUnavailable,
+    InvalidBatchOutput,
+    parse_financial_sms,
+    parse_financial_sms_batch,
+)
 from app.prefilter import fast_prefilter
 from app.schemas import SmsMessage
 
 _preview_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _PREVIEW_CACHE_TTL_SECONDS = 600
+_thread_local = threading.local()
+
+
+def supabase() -> Client:
+    """Thread-local Supabase client so asyncio.to_thread DB calls never share an HTTP client across threads."""
+    client = getattr(_thread_local, "supabase", None)
+    if client is None:
+        client = create_client(get_supabase_url(), get_supabase_service_key())
+        _thread_local.supabase = client
+    return client
 
 
 def _cached_preview(key: str) -> dict[str, Any] | None:
@@ -36,7 +54,15 @@ def _store_preview(key: str, value: dict[str, Any]) -> None:
 
 
 def compute_sms_fingerprint(user_id: str, message: SmsMessage) -> str:
-    """Create a stable deduplication key without persisting the SMS body."""
+    """Stable ID-less key so dedupe survives phone changes, reinstalls, and manual paste."""
+    normalized_sender = (message.sender or "").strip()
+    normalized_body = " ".join((message.body or "").split())
+    material = f"{user_id}\0{normalized_sender}\0{message.timestamp}\0{normalized_body}".encode("utf-8")
+    return hashlib.sha256(material).hexdigest()
+
+
+def compute_legacy_sms_fingerprint(user_id: str, message: SmsMessage) -> str:
+    """Legacy key including message.id, checked during lookup so older imports stay deduplicated."""
     material = f"{user_id}\0{message.id}\0{message.sender}\0{message.timestamp}\0{message.body}".encode("utf-8")
     return hashlib.sha256(material).hexdigest()
 
@@ -118,15 +144,54 @@ def _build_candidate(user_id: str, message: SmsMessage, digest: str, extracted) 
     return result
 
 
-async def preview_sms_batch(db: Client, user_id: str, messages: list[SmsMessage]) -> list[dict[str, Any]]:
-    """Check dedupe/cache, then parse remaining messages with one LLM call."""
+async def _parse_pending_with_bisection(
+    pending: list[tuple[int, str, str, datetime, SmsMessage]],
+) -> list[Any]:
+    """Isolate poison-pill SMS items by bisecting only on invalid-output batch failures."""
+    payload = [
+        {"sender": msg.sender or "UNKNOWN", "timestamp": msg_dt.isoformat(), "country": "IN", "sms": msg.body}
+        for _, _, _, msg_dt, msg in pending
+    ]
+    try:
+        return await parse_financial_sms_batch(payload)
+    except InvalidBatchOutput:
+        if len(pending) == 1:
+            return [None]
+        mid = len(pending) // 2
+        return (
+            await _parse_pending_with_bisection(pending[:mid])
+            + await _parse_pending_with_bisection(pending[mid:])
+        )
+    except GroqTemporarilyUnavailable:
+        return [None] * len(pending)
+
+
+async def preview_sms_batch(db: Client | None, user_id: str, messages: list[SmsMessage]) -> list[dict[str, Any]]:
+    """Check dedupe/cache in one DB query, then parse remaining messages with bisection fallback."""
     results: list[dict[str, Any] | None] = [None] * len(messages)
     pending: list[tuple[int, str, str, datetime, SmsMessage]] = []
-    for index, message in enumerate(messages):
-        digest = compute_sms_fingerprint(user_id, message)
+    digests = [compute_sms_fingerprint(user_id, message) for message in messages]
+    legacy_digests = [compute_legacy_sms_fingerprint(user_id, message) for message in messages]
+    lookup_digests = list(dict.fromkeys([*digests, *legacy_digests]))
+
+    def _fetch_existing() -> list[dict[str, Any]]:
+        client = db or supabase()
+        return (
+            client.table("transactions")
+            .select("sms_fingerprint")
+            .eq("user_id", user_id)
+            .in_("sms_fingerprint", lookup_digests)
+            .execute()
+            .data
+            or []
+        )
+
+    existing_rows = await asyncio.to_thread(_fetch_existing)
+    existing_digests = {row["sms_fingerprint"] for row in existing_rows if row.get("sms_fingerprint")}
+
+    for index, (message, digest, legacy_digest) in enumerate(zip(messages, digests, legacy_digests)):
         cache_key = f"{user_id}:{digest}"
-        existing = db.table("transactions").select("id").eq("user_id", user_id).eq("sms_fingerprint", digest).limit(1).execute().data
-        if existing:
+        if digest in existing_digests or legacy_digest in existing_digests:
             results[index] = {"status": "duplicate", "fingerprint": digest}
             continue
         cached = _cached_preview(cache_key)
@@ -138,10 +203,8 @@ async def preview_sms_batch(db: Client, user_id: str, messages: list[SmsMessage]
         pending.append((index, digest, cache_key, msg_dt, message))
 
     if pending:
-        entities = await parse_financial_sms_batch([
-            {"sender": msg.sender or "UNKNOWN", "timestamp": msg_dt.isoformat(), "country": "IN", "sms": msg.body}
-            for _, _, _, msg_dt, msg in pending
-        ])
+        entities = await _parse_pending_with_bisection(pending)
         for (index, digest, _cache_key, _msg_dt, message), entity in zip(pending, entities):
-            results[index] = _build_candidate(user_id, message, digest, entity)
+            if entity is not None:
+                results[index] = _build_candidate(user_id, message, digest, entity)
     return [result or {"status": "retryable", "error": "Message was not processed."} for result in results]

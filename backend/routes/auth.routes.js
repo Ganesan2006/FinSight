@@ -20,6 +20,10 @@ const loginIpLimit = rateLimit({ max: 30 });
 const loginLimit = rateLimit({ max: 10, key: emailKey });
 const recoveryIpLimit = rateLimit({ max: 10 });
 const resetLimit = rateLimit({ max: 4, key: emailKey });
+const resetConfirmLimit = rateLimit({
+  max: 4,
+  key: (req) => `${req.ip || req.socket?.remoteAddress || "unknown"}:${tokenHash(String(req.body?.token || "")).slice(0, 16)}`,
+});
 
 // ============================================================
 // AUTH — minimal custom SQL flow (users table + bcrypt + JWT)
@@ -150,7 +154,7 @@ router.get("/auth/reset-password", rateLimit({ max: 10 }), requireSupabaseSql, a
   } catch { res.status(500).type("html").send("<main><h2>Could not open password recovery.</h2><p>Please request a new link.</p></main>"); }
 });
 
-router.post("/auth/password-reset/confirm", recoveryIpLimit, resetLimit, requireSupabaseSql, async (req, res) => {
+router.post("/auth/password-reset/confirm", recoveryIpLimit, resetConfirmLimit, requireSupabaseSql, async (req, res) => {
   try {
     const rawToken = String(req.body?.token || "");
     const password = req.body?.password;
@@ -167,8 +171,7 @@ router.post("/auth/password-reset/confirm", recoveryIpLimit, resetLimit, require
 });
 
 router.get("/auth/me", requireSupabaseSql, requireAuth, async (req, res) => {
-  const user = await db.byId("users", req.user.sub);
-  if (!user) return res.status(404).json({ error: "User not found" });
+  const user = req.authUser;
   const profile = await db.findProfile(user.id);
   res.json({ id: user.id, fullName: profile?.full_name || user.full_name, email: user.email, phone: profile?.phone_number || "" });
 });

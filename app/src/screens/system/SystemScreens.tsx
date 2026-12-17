@@ -11,7 +11,8 @@ import { AmountField, Badge, Bar, Chips, EmptyState, Field, Glass, Header, Prima
 import { billStatus } from "../bill/BillScreens";
 import * as rest from "../../lib/restClient";
 import type { SubscriptionPlan, SubscriptionRecord } from "../../lib/restClient";
-import { SmsReviewList, useSmsImportFlow } from "../../components/sms/SmsImportPanel";
+import { IosShortcutBridgeCard, SmsReviewList, useSmsImportFlow } from "../../components/sms/SmsImportPanel";
+import { localIsoDate } from "../../lib/format";
 import { yieldToMain } from "../../lib/webScheduling";
 
 function parseCsv(text: string): string[][] {
@@ -41,10 +42,12 @@ function parseTransactionCsv(text: string) {
   const at = (row: string[], key: string) => row[headers.indexOf(key)]?.trim() || "";
   const mapped = data.slice(1).map((row, index) => ({
     row: index + 2, date: at(row, "date"), type: at(row, "type").toLowerCase(), amount: Number(at(row, "amount")),
+    amountText: at(row, "amount"),
     currency: at(row, "currency").toUpperCase(), category: at(row, "category") || "Other",
     description: at(row, "description") || at(row, "title") || "CSV transaction", note: at(row, "note"),
     account_id: at(row, "account_id"), to_account_id: at(row, "to_account_id"),
-    to_amount: Number(at(row, "to_amount")) || undefined, to_currency: at(row, "to_currency").toUpperCase(),
+    to_amount: Number(at(row, "to_amount")) || undefined, toAmountText: at(row, "to_amount"),
+    to_currency: at(row, "to_currency").toUpperCase(),
     exchange_rate: Number(at(row, "exchange_rate")) || undefined,
   }));
   const accepted = mapped.filter((item) => isValidIsoDate(item.date)
@@ -207,7 +210,7 @@ export function SettingsScreen({ E, ctx }: ScreenProps) {
       <Glass ctx={ctx} style={ctx.s.card}>
         <View style={ctx.s.cat}>
           <Text style={ctx.s.title}>Import payment SMS</Text>
-          <Text style={[ctx.s.meta, { marginTop: 4, lineHeight: 15 }]}>Nothing is read or parsed automatically. On Android, tap Review recent SMS and confirm. You can correct candidates and choose an account before saving; iOS uses manual entry and CSV import/export.</Text>
+          <Text style={[ctx.s.meta, { marginTop: 4, lineHeight: 15 }]}>Nothing is read or parsed automatically. On Android, tap Review recent SMS to scan up to 2,500 inbox alerts locally and review matches. On iOS, connect Apple Shortcuts or use CSV import.</Text>
           <View style={{ marginTop: 12 }}><PrimaryButton ctx={ctx} label={sms.smsBusy ? "Reading messages…" : "Review recent SMS"} onPress={confirmSmsImport} disabled={sms.smsBusy || !E.cloud || Platform.OS !== "android"} /></View>
           <SmsReviewList
             E={E}
@@ -217,8 +220,11 @@ export function SettingsScreen({ E, ctx }: ScreenProps) {
             smsCandidates={sms.smsCandidates}
             setSmsCandidates={sms.setSmsCandidates}
             smsScanSummary={sms.smsScanSummary}
+            hasMoreOlderSms={sms.hasMoreOlderSms}
+            scanOlderSms={sms.scanOlderSms}
             commitSms={sms.commitSms}
           />
+          <IosShortcutBridgeCard ctx={ctx} />
         </View>
         <Row ctx={ctx} title="Export data" sub="JSON backup of your workspace" amount="" icon={Share2} onPress={() => E.setSubpage("Export data")} />
         <Row ctx={ctx} title="Smart alerts" sub="Bills, dues and goal warnings" amount="" icon={Bell} onPress={() => E.setSubpage("Notifications")} />
@@ -388,8 +394,9 @@ export function DataScreen({ E, ctx }: ScreenProps) {
         const toAmount = destination ? (row.to_amount || (destination.currency === account.currency ? row.amount : 0)) : undefined;
         const exchangeRate = destination && destination.currency !== account.currency ? (row.exchange_rate || (toAmount ? toAmount / row.amount : 0)) : undefined;
         if (destination && destination.currency !== account.currency && !(toAmount && exchangeRate)) throw new Error(`CSV row ${row.row}: enter the received amount for this cross-currency transfer.`);
+        const { amountText: _amountText, toAmountText: _toAmountText, ...cleanRow } = row;
         const prepared = {
-          ...row, row_number: row.row, account_id: account.id, to_account_id: destination?.id,
+          ...cleanRow, row_number: row.row, account_id: account.id, to_account_id: destination?.id,
           to_amount: toAmount, to_currency: destination?.currency, exchange_rate: exchangeRate,
         };
         const identity = JSON.stringify([prepared.account_id, prepared.to_account_id, prepared.date, prepared.type, prepared.amount, prepared.currency, prepared.to_amount, prepared.to_currency, prepared.exchange_rate, prepared.category, prepared.description, prepared.note]);
@@ -436,7 +443,7 @@ export function DataScreen({ E, ctx }: ScreenProps) {
               <Text style={[ctx.s.meta, { marginTop: 6, marginBottom: 5 }]}>Type</Text>
               <Chips ctx={ctx} options={["expense", "income", "transfer"]} value={row.type} onChange={(value) => updateCsvRow(index, { type: value as typeof row.type })} />
               <Field ctx={ctx} label="Date (YYYY-MM-DD)" value={row.date} onChangeText={(value) => updateCsvRow(index, { date: value })} />
-              <Field ctx={ctx} label="Amount" value={String(row.amount)} keyboardType="decimal-pad" onChangeText={(value) => updateCsvRow(index, { amount: Number(value) })} />
+              <Field ctx={ctx} label="Amount" value={row.amountText ?? String(row.amount)} keyboardType="decimal-pad" onChangeText={(value) => updateCsvRow(index, { amountText: value, amount: Number(value) })} />
               <Field ctx={ctx} label="Currency" value={row.currency} onChangeText={(value) => updateCsvRow(index, { currency: value.toUpperCase().slice(0, 3) })} />
               <Field ctx={ctx} label="Category" value={row.category} onChangeText={(value) => updateCsvRow(index, { category: value })} />
               <Field ctx={ctx} label="Description" value={row.description} onChangeText={(value) => updateCsvRow(index, { description: value })} />
@@ -449,7 +456,7 @@ export function DataScreen({ E, ctx }: ScreenProps) {
                   updateCsvRow(index, { to_account_id: selected?.id || "", to_currency: selected?.currency || "", to_amount: selected?.currency === source?.currency ? row.amount : row.to_amount, exchange_rate: selected?.currency === source?.currency ? 1 : row.exchange_rate });
                 }} />
                 {!!target && target.currency !== source?.currency && <>
-                  <Field ctx={ctx} label={`Received amount (${target.currency})`} value={String(row.to_amount || "")} keyboardType="decimal-pad" onChangeText={(value) => updateCsvRow(index, { to_amount: Number(value) })} />
+                  <Field ctx={ctx} label={`Received amount (${target.currency})`} value={row.toAmountText ?? String(row.to_amount || "")} keyboardType="decimal-pad" onChangeText={(value) => updateCsvRow(index, { toAmountText: value, to_amount: Number(value) })} />
                   {!!row.to_amount && <Text style={ctx.s.meta}>Rate: 1 {row.currency} = {(row.to_amount / row.amount).toFixed(6)} {target.currency}</Text>}
                 </>}
               </>}
@@ -458,7 +465,7 @@ export function DataScreen({ E, ctx }: ScreenProps) {
           {csvPreview.accepted.length > csvVisibleCount && <Pressable accessibilityRole="button" style={[ctx.s.ghostBtn, { alignSelf: "center", marginTop: 8 }]} onPress={() => setCsvVisibleCount((count) => count + 20)}><Text style={{ color: ctx.T.mint, fontSize: 11, fontWeight: "700" }}>Review 20 more rows</Text></Pressable>}
           <View style={{ marginTop: 10 }}><PrimaryButton ctx={ctx} label={csvBusy ? "Importing…" : `Import ${csvPreview.accepted.length} valid rows`} onPress={() => { void importCsv(); }} disabled={csvBusy || !E.cloud || !E.accounts.length || !csvPreview.accepted.length} /></View>
         </>}
-        {!!csvStatus && <Text accessibilityRole="alert" style={[ctx.s.help, { marginTop: 8 }]}>{csvStatus}</Text>}
+        {!!csvStatus && <Text accessibilityLiveRegion="polite" style={[ctx.s.help, { marginTop: 8 }]}>{csvStatus}</Text>}
       </Glass>
       <Section ctx={ctx} title="Recent import history" right={`${E.importBatches.length}`} />
       <Glass ctx={ctx} style={ctx.s.card}>
@@ -571,10 +578,11 @@ export function BudgetsScreen({ E, ctx }: ScreenProps) {
   const [category, setCategory] = useState("Food & Dining");
   const [amount, setAmount] = useState("");
   const [budgetCurrency, setBudgetCurrency] = useState(E.currency);
-  const [period, setPeriod] = useState(`${new Date().toISOString().slice(0, 7)}-01`);
+  const [period, setPeriod] = useState(`${localIsoDate().slice(0, 7)}-01`);
   const [rollover, setRollover] = useState("No rollover");
-  const start = new Date(`${period}T00:00:00.000Z`);
-  const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
+  const start = new Date(`${period}T12:00:00`);
+  const nextMonth = new Date(start.getFullYear(), start.getMonth() + 1, 1);
+  const end = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, "0")}-01`;
   const categories = [...new Set([...E.tx.map((t) => t.category), "Food & Dining", "Transport", "Bills", "Other"])];
   const rows = E.budgets.filter((b) => b.period_start === period).map((budget) => {
     const transactionSpend = E.tx.filter((t) => t.kind === "expense" && t.category === budget.category && t.currency === budget.currency && t.date >= period && t.date < end).reduce((sum, t) => sum + t.amount, 0);

@@ -19,7 +19,7 @@ import { AdaptiveDialog } from "./src/components/web/WebDialog";
 import { WebSpinner } from "./src/components/web/WebSpinner";
 import { StartupSmsPrompt } from "./src/components/sms/StartupSmsPrompt";
 import { makeGlassStyles, themes } from "./src/theme/glass";
-import { formatCurrency } from "./src/lib/format";
+import { formatCurrency, localIsoDate } from "./src/lib/format";
 import { useAppEngine, Engine, Tab } from "./src/lib/engine";
 import { scheduleTask } from "./src/lib/webScheduling";
 import { buildFrequentThoughts, loadQuickAddDraft, parseUserThought, saveQuickAddDraft } from "./src/lib/thoughtCatcher";
@@ -30,7 +30,7 @@ import { AddGoalScreen, GoalConflictScreen, GoalDetailScreen, GoalPriorityScreen
 import { AddBillScreen, BillDetailScreen, BillTab } from "./src/screens/bill/BillScreens";
 import { BudgetsScreen, DataScreen, ExchangeRatesScreen, HelpScreen, NotificationsScreen, ReportsScreen, SearchScreen, SettingsScreen, SubscriptionScreen } from "./src/screens/system/SystemScreens";
 
-const iso = (offsetDays = 0) => { const d = new Date(); d.setDate(d.getDate() + offsetDays); return d.toISOString().slice(0, 10); };
+const iso = localIsoDate;
 const fmtDate = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
 const TABS = [

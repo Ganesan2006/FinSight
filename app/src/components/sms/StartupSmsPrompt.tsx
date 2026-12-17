@@ -8,7 +8,8 @@ import type { Engine } from "../../lib/engine";
 import type { Ctx } from "../glass/primitives";
 import { Field, PrimaryButton } from "../glass/primitives";
 import { AdaptiveDialog } from "../web/WebDialog";
-import { SmsReviewList, useSmsImportFlow } from "./SmsImportPanel";
+import { IosShortcutBridgeCard, SmsReviewList, useSmsImportFlow } from "./SmsImportPanel";
+import { getIosShortcutJobIds, getSmsBackgroundJobs, getSmsPendingReview } from "../../lib/smsBackgroundState";
 
 const SNOOZE_KEY = "finsight.sms.prompt.snoozeDate";
 const STARTUP_DELAY_MS = 1500;
@@ -34,10 +35,19 @@ export function StartupSmsPrompt({ E, ctx }: { E: Engine; ctx: Ctx }) {
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     (async () => {
+      let hasPendingWork = false;
       try {
-        const snoozedDate = await AsyncStorage.getItem(SNOOZE_KEY);
-        const todayKey = new Date().toISOString().slice(0, 10);
-        if (snoozedDate === todayKey || cancelled) return;
+        const [pending, jobs, shortcutJobs] = await Promise.all([
+          getSmsPendingReview(),
+          getSmsBackgroundJobs(),
+          getIosShortcutJobIds(),
+        ]);
+        hasPendingWork = Boolean((pending?.result as any)?.candidates?.length || jobs.length || shortcutJobs.length);
+        if (!hasPendingWork) {
+          const snoozedDate = await AsyncStorage.getItem(SNOOZE_KEY);
+          const todayKey = new Date().toISOString().slice(0, 10);
+          if (snoozedDate === todayKey || cancelled) return;
+        }
       } catch {
         // Proceed with prompt if storage check fails
       }
@@ -46,7 +56,7 @@ export function StartupSmsPrompt({ E, ctx }: { E: Engine; ctx: Ctx }) {
         if (cancelled) return;
         shownForSession.current = true;
         setVisible(true);
-      }, STARTUP_DELAY_MS);
+      }, hasPendingWork ? 250 : STARTUP_DELAY_MS);
     })();
 
     return () => {
@@ -166,8 +176,11 @@ export function StartupSmsPrompt({ E, ctx }: { E: Engine; ctx: Ctx }) {
         smsCandidates={flow.smsCandidates}
         setSmsCandidates={flow.setSmsCandidates}
         smsScanSummary={flow.smsScanSummary}
+        hasMoreOlderSms={flow.hasMoreOlderSms}
+        scanOlderSms={flow.scanOlderSms}
         commitSms={flow.commitSms}
       />
+      <IosShortcutBridgeCard ctx={ctx} />
 
       <View style={[ctx.s.securityNote, { paddingBottom: 6 }]}>
         <ShieldCheck size={14} color={ctx.T.mint} />
