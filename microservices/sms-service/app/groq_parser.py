@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import random
+import re
 import time
 from collections import deque
 from typing import Any, Optional
@@ -101,23 +102,48 @@ Rules:
 """
 
 
+def _parse_duration_seconds(raw: Any) -> float | None:
+    if raw is None:
+        return None
+    text = str(raw).strip().lower()
+    if not text:
+        return None
+    try:
+        return max(0.0, float(text))
+    except ValueError:
+        pass
+    total = 0.0
+    matched = False
+    for amount, unit in re.findall(r"(\d+(?:\.\d+)?)\s*(ms|s|m|h)", text):
+        matched = True
+        val = float(amount)
+        total += val / 1000.0 if unit == "ms" else val * (60.0 if unit == "m" else 3600.0 if unit == "h" else 1.0)
+    return max(0.0, total) if matched else None
+
+
 def _retry_after_seconds(exc: Exception) -> float | None:
     response = getattr(exc, "response", None)
     headers = getattr(response, "headers", {}) or {}
-    value = headers.get("retry-after") or headers.get("Retry-After")
-    if value:
-        try:
-            return max(0.0, float(value))
-        except (TypeError, ValueError):
-            pass
+    for header_name in (
+        "retry-after",
+        "Retry-After",
+        "x-ratelimit-reset-tokens",
+        "x-ratelimit-reset-requests",
+    ):
+        parsed = _parse_duration_seconds(headers.get(header_name))
+        if parsed is not None:
+            return parsed
     body = getattr(exc, "body", None)
     if isinstance(body, dict):
         for key in ("retry_after", "retry_after_seconds"):
-            try:
-                if body.get(key) is not None:
-                    return max(0.0, float(body[key]))
-            except (TypeError, ValueError):
-                pass
+            parsed = _parse_duration_seconds(body.get(key))
+            if parsed is not None:
+                return parsed
+    msg_match = re.search(r"try again in\s+([0-9hms.\s]+)", str(exc), re.IGNORECASE)
+    if msg_match:
+        parsed = _parse_duration_seconds(msg_match.group(1))
+        if parsed is not None:
+            return parsed
     return None
 
 
@@ -159,7 +185,7 @@ def _configured_providers() -> list[str]:
     return providers
 
 
-async def _reserve_tokens(provider: str, estimated_tokens: int) -> None:
+async def _reserve_tokens(provider: str, estimated_tokens: int) -> tuple[float, int]:
     """Small process-local token window to smooth bursts; provider limits remain authoritative."""
     tpm = _env_int(f"{provider.upper()}_SAFE_TPM", 6500 if provider == "groq" else 20000)
     estimated_tokens = min(estimated_tokens, tpm)
@@ -172,11 +198,22 @@ async def _reserve_tokens(provider: str, estimated_tokens: int) -> None:
             used = sum(count for _, count in window)
             cooldown_wait = max(0.0, _provider_cooldown[provider] - now)
             if used + estimated_tokens <= tpm and cooldown_wait <= 0:
-                window.append((now, estimated_tokens))
-                return
+                entry = (now, estimated_tokens)
+                window.append(entry)
+                return entry
             window_wait = max(0.0, window[0][0] + 60 - now) if used + estimated_tokens > tpm and window else 0.0
             wait = max(cooldown_wait, window_wait, 0.25 if used + estimated_tokens > tpm else 0.0)
         await asyncio.sleep(wait + random.uniform(0.05, 0.3))
+
+
+async def _release_tokens(provider: str, entry: tuple[float, int] | None) -> None:
+    if not entry:
+        return
+    async with _usage_lock:
+        try:
+            _usage_windows[provider].remove(entry)
+        except ValueError:
+            pass
 
 
 def _prompt_tokens(prompt: str) -> int:
@@ -185,8 +222,9 @@ def _prompt_tokens(prompt: str) -> int:
 
 
 async def _call_groq(prompt: str, system_prompt: str, output_tokens: int, json_mode: bool = False) -> tuple[str, Any]:
+    reservation: tuple[float, int] | None = None
     try:
-        await _reserve_tokens("groq", _prompt_tokens(prompt) + output_tokens)
+        reservation = await _reserve_tokens("groq", _prompt_tokens(prompt) + output_tokens)
         result = await get_client().chat.completions.create(
             model=get_groq_model(),
             messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": prompt}],
@@ -198,6 +236,7 @@ async def _call_groq(prompt: str, system_prompt: str, output_tokens: int, json_m
         content = result.choices[0].message.content or ""
         return content, getattr(result, "usage", None)
     except RateLimitError as exc:
+        await _release_tokens("groq", reservation)
         raise ProviderFailure("groq rate limited", _retry_after_seconds(exc)) from exc
     except BadRequestError as exc:
         if _provider_error_code(exc) == "json_validate_failed" and json_mode:
@@ -342,7 +381,7 @@ async def parse_financial_sms_batch(messages: list[dict[str, str]]) -> list[Extr
     """Parse a token-bounded group, validating every item before returning any results."""
     batch_system = SYSTEM_PROMPT + "\nReturn one object with a `results` array, one item per input, each with its zero-based `index` and all schema fields."
     user_prompt = json.dumps({"messages": messages}, ensure_ascii=False, separators=(",", ":"))
-    output_tokens = min(2048, max(384, 120 * len(messages)))
+    output_tokens = min(2048, max(512, 180 * len(messages)))
     def validate_batch(data: Any) -> list[ExtractedFinancialEntity]:
         rows = data.get("results") if isinstance(data, dict) else None
         if not isinstance(rows, list) or len(rows) != len(messages):

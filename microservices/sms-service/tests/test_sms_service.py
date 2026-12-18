@@ -227,12 +227,24 @@ class TestQueueBatchAndRetry(unittest.TestCase):
                 self._patch = patch
                 return self
 
+            def delete(self):
+                self._op = "delete"
+                return self
+
             def eq(self, col, val):
                 self._filters.append(("eq", col, val))
                 return self
 
             def in_(self, col, vals):
                 self._filters.append(("in", col, set(vals)))
+                return self
+
+            def lt(self, col, val):
+                self._filters.append(("lt", col, val))
+                return self
+
+            def lte(self, col, val):
+                self._filters.append(("lte", col, val))
                 return self
 
             def order(self, col, desc=False):
@@ -244,13 +256,26 @@ class TestQueueBatchAndRetry(unittest.TestCase):
                 return self
 
             def execute(self):
-                rows = [
-                    r for r in state[self.name]
-                    if all((r.get(c) == v if op == "eq" else r.get(c) in v) for op, c, v in self._filters)
-                ]
+                def _match(r):
+                    for op, c, v in self._filters:
+                        rv = r.get(c)
+                        if op == "eq" and rv != v:
+                            return False
+                        if op == "in" and rv not in v:
+                            return False
+                        if op == "lt" and (rv is None or rv >= v):
+                            return False
+                        if op == "lte" and (rv is None or rv > v):
+                            return False
+                    return True
+
+                rows = [r for r in state[self.name] if _match(r)]
                 if self._op == "update":
                     for r in rows:
                         r.update(self._patch)
+                    return type("Resp", (), {"data": [dict(r) for r in rows]})()
+                if self._op == "delete":
+                    state[self.name] = [r for r in state[self.name] if not _match(r)]
                     return type("Resp", (), {"data": [dict(r) for r in rows]})()
                 if self._order:
                     col, desc = self._order
@@ -405,6 +430,168 @@ class TestQueueBatchAndRetry(unittest.TestCase):
                 self.assertIsNone(state["sms_processing_items"][0]["extracted_candidate"])
         finally:
             app.dependency_overrides.clear()
+
+    def test_partial_batch_preserves_review_ready_waits_cooldown_and_recovers_orphaned_processing(self):
+        from datetime import timedelta
+        from unittest.mock import AsyncMock, patch
+
+        base_ts = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
+        stale_locked = (datetime.now(timezone.utc) - timedelta(seconds=300)).isoformat()
+        state = {
+            "sms_processing_jobs": [{
+                "id": "job-sync",
+                "user_id": "user-1",
+                "status": "partial",
+                "ignored_messages": 0,
+                "total_messages": 9,
+                "updated_at": stale_locked,
+            }],
+            "sms_processing_items": [
+                # Orphaned processing row left by a crashed worker — must be reclaimed BEFORE queued items
+                {
+                    "id": "item-orphan",
+                    "job_id": "job-sync",
+                    "user_id": "user-1",
+                    "source_message_id": "m0",
+                    "fingerprint": f"{0:064x}",
+                    "sender": "HDFCBK",
+                    "sms_body": "Rs. 100 debited",
+                    "message_timestamp": base_ts.isoformat(),
+                    "timezone_offset_minutes": 0,
+                    "status": "processing",
+                    "locked_at": stale_locked,
+                    "attempt_count": 1,
+                    "created_at": base_ts.isoformat(),
+                },
+                *[
+                    {
+                        "id": f"item-{i}",
+                        "job_id": "job-sync",
+                        "user_id": "user-1",
+                        "source_message_id": f"m{i}",
+                        "fingerprint": f"{i:064x}",
+                        "sender": "HDFCBK",
+                        "sms_body": f"Rs. {100 + i} debited",
+                        "message_timestamp": (base_ts + timedelta(seconds=i)).isoformat(),
+                        "timezone_offset_minutes": 0,
+                        "status": "queued",
+                        "attempt_count": 0,
+                        "created_at": (base_ts + timedelta(seconds=i)).isoformat(),
+                    }
+                    for i in range(1, 9)
+                ],
+            ],
+            "transactions": [],
+        }
+        fake_db = self._make_fake_db(state)
+        calls: list[list[str]] = []
+        cooldown = [0.0]
+
+        async def fake_preview_batch(_db, _uid, messages):
+            ids = [m.id for m in messages]
+            calls.append(ids)
+            if len(calls) == 1:
+                # First token batch (m0..m5) succeeds, AND simulates provider rate-limit cooldown for next call
+                cooldown[0] = 2.0
+                return [{"status": "candidate", "candidate": {"fingerprint": f"{int(m.id[1:]):064x}", "amount": 100.0}} for m in messages]
+            # m6..m8 must NEVER re-include m0..m5, and cooldown should have been awaited cleanly
+            return [{"status": "candidate", "candidate": {"fingerprint": f"{int(m.id[1:]):064x}", "amount": 100.0}} for m in messages]
+
+        async def fake_sleep(seconds):
+            if seconds >= 2.0:
+                cooldown[0] = 0.0
+
+        sleep_mock = AsyncMock(side_effect=fake_sleep)
+        with (
+            patch("app.main.supabase", return_value=fake_db),
+            patch("app.service.supabase", return_value=fake_db),
+            patch("app.main.preview_sms_batch", side_effect=fake_preview_batch),
+            patch("app.main.provider_cooldown_remaining", side_effect=lambda: cooldown[0]),
+            patch("app.main.asyncio.sleep", sleep_mock),
+        ):
+            asyncio.run(_run_preview_job("job-sync", "user-1"))
+
+        # Every SMS processed once, m0 recovered first, no duplicate LLM calls on m0..m5
+        flat_seen = [mid for batch in calls for mid in batch]
+        self.assertEqual(flat_seen, [f"m{i}" for i in range(9)])
+        self.assertTrue(any(call.args[0] >= 2.0 for call in sleep_mock.await_args_list))
+        self.assertEqual(state["sms_processing_jobs"][0]["status"], "review_ready")
+        self.assertTrue(all(it["status"] == "review_ready" for it in state["sms_processing_items"]))
+
+    def test_scan_recoverable_jobs_recovers_stale_processing_and_skips_fresh_running(self):
+        from datetime import timedelta
+        from unittest.mock import patch
+        from app.main import _scan_recoverable_jobs
+
+        now = datetime.now(timezone.utc)
+        state = {
+            "sms_processing_jobs": [
+                {"id": "job-fresh-running", "user_id": "u1", "status": "running", "updated_at": now.isoformat(), "delete_after": (now + timedelta(days=1)).isoformat()},
+                {"id": "job-partial-orphan", "user_id": "u1", "status": "partial", "updated_at": (now - timedelta(minutes=5)).isoformat(), "delete_after": (now + timedelta(days=1)).isoformat()},
+            ],
+            "sms_processing_items": [
+                {"id": "p1", "job_id": "job-partial-orphan", "status": "processing", "locked_at": (now - timedelta(minutes=5)).isoformat()},
+            ],
+        }
+        fake_db = self._make_fake_db(state)
+        with patch("app.main.supabase", return_value=fake_db):
+            ready = _scan_recoverable_jobs()
+        self.assertEqual([j["id"] for j in ready], ["job-partial-orphan"])
+
+    def test_retry_after_header_and_rate_limit_token_refund(self):
+        from unittest.mock import AsyncMock, MagicMock, patch
+        import groq
+        import httpx
+        from app.groq_parser import ProviderFailure, _call_groq, _retry_after_seconds, _usage_windows
+
+        req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+        resp = httpx.Response(429, headers={"x-ratelimit-reset-tokens": "1m5.5s"}, request=req)
+        err = groq.RateLimitError("Rate limit reached. Please try again in 8.4s.", response=resp, body=None)
+        self.assertAlmostEqual(_retry_after_seconds(err), 65.5)
+
+        _usage_windows["groq"].clear()
+        mock_client = MagicMock()
+        mock_client.chat.completions.create = AsyncMock(side_effect=err)
+        with patch("app.groq_parser.get_client", return_value=mock_client):
+            with self.assertRaises(ProviderFailure):
+                asyncio.run(_call_groq("Rs. 10 debited", "SYS", 256, False))
+        self.assertEqual(len(_usage_windows["groq"]), 0)
+
+    def test_invalid_output_caps_retries_earlier_than_provider_outage(self):
+        from datetime import timedelta
+        from unittest.mock import AsyncMock, patch
+
+        base_ts = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
+        state = {
+            "sms_processing_jobs": [{"id": "job-inv", "user_id": "u1", "status": "queued", "ignored_messages": 0, "total_messages": 1}],
+            "sms_processing_items": [{
+                "id": "i-inv",
+                "job_id": "job-inv",
+                "user_id": "u1",
+                "source_message_id": "m0",
+                "fingerprint": f"{1:064x}",
+                "sender": "HDFCBK",
+                "sms_body": "Malformed trigger",
+                "message_timestamp": base_ts.isoformat(),
+                "timezone_offset_minutes": 0,
+                "status": "queued",
+                "attempt_count": 0,
+                "created_at": base_ts.isoformat(),
+            }],
+            "transactions": [],
+        }
+        fake_db = self._make_fake_db(state)
+        preview_mock = AsyncMock(return_value=[{"status": "retryable", "error": "bad", "error_code": "invalid_output"}])
+        with (
+            patch("app.main.supabase", return_value=fake_db),
+            patch("app.service.supabase", return_value=fake_db),
+            patch("app.main.preview_sms_batch", preview_mock),
+            patch("app.main.asyncio.sleep", AsyncMock()),
+        ):
+            asyncio.run(_run_preview_job("job-inv", "u1"))
+        self.assertEqual(preview_mock.await_count, 2)
+        self.assertEqual(state["sms_processing_items"][0]["status"], "failed")
+        self.assertEqual(state["sms_processing_jobs"][0]["status"], "partial")
 
 
 if __name__ == "__main__":

@@ -34,6 +34,11 @@ def supabase() -> Client:
     return client
 
 
+def reset_supabase_client() -> None:
+    """Discard the current thread-local client after a dropped idle HTTP socket."""
+    _thread_local.supabase = None
+
+
 def _cached_preview(key: str) -> dict[str, Any] | None:
     now = time.monotonic()
     cached = _preview_cache.get(key)
@@ -146,24 +151,25 @@ def _build_candidate(user_id: str, message: SmsMessage, digest: str, extracted) 
 
 async def _parse_pending_with_bisection(
     pending: list[tuple[int, str, str, datetime, SmsMessage]],
-) -> tuple[list[Any], float | None]:
+) -> tuple[list[Any], float | None, list[str | None]]:
     """Isolate poison-pill SMS items by bisecting only on invalid-output batch failures."""
     payload = [
         {"sender": msg.sender or "UNKNOWN", "timestamp": msg_dt.isoformat(), "country": "IN", "sms": msg.body}
         for _, _, _, msg_dt, msg in pending
     ]
     try:
-        return await parse_financial_sms_batch(payload), None
+        entities = await parse_financial_sms_batch(payload)
+        return entities, None, [None] * len(pending)
     except InvalidBatchOutput as exc:
         if len(pending) == 1:
-            return [None], exc.retry_after
+            return [None], exc.retry_after, ["invalid_output"]
         mid = len(pending) // 2
-        left_entities, left_wait = await _parse_pending_with_bisection(pending[:mid])
-        right_entities, right_wait = await _parse_pending_with_bisection(pending[mid:])
+        left_entities, left_wait, left_codes = await _parse_pending_with_bisection(pending[:mid])
+        right_entities, right_wait, right_codes = await _parse_pending_with_bisection(pending[mid:])
         waits = [w for w in (left_wait, right_wait) if w is not None]
-        return left_entities + right_entities, max(waits) if waits else None
+        return left_entities + right_entities, max(waits) if waits else None, left_codes + right_codes
     except GroqTemporarilyUnavailable as exc:
-        return [None] * len(pending), exc.retry_after
+        return [None] * len(pending), exc.retry_after, ["provider_unavailable"] * len(pending)
 
 
 async def preview_sms_batch(db: Client | None, user_id: str, messages: list[SmsMessage]) -> list[dict[str, Any]]:
@@ -203,14 +209,15 @@ async def preview_sms_batch(db: Client | None, user_id: str, messages: list[SmsM
         pending.append((index, digest, cache_key, msg_dt, message))
 
     if pending:
-        entities, retry_after = await _parse_pending_with_bisection(pending)
-        for (index, digest, _cache_key, _msg_dt, message), entity in zip(pending, entities):
+        entities, retry_after, error_codes = await _parse_pending_with_bisection(pending)
+        for (index, digest, _cache_key, _msg_dt, message), entity, error_code in zip(pending, entities, error_codes):
             if entity is not None:
                 results[index] = _build_candidate(user_id, message, digest, entity)
             else:
                 results[index] = {
                     "status": "retryable",
                     "error": "Message was not processed.",
+                    **({"error_code": error_code} if error_code else {}),
                     **({"retry_after": retry_after} if retry_after is not None else {}),
                 }
     return [result or {"status": "retryable", "error": "Message was not processed."} for result in results]
