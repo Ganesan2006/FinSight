@@ -130,4 +130,12 @@ class ParseTestRequest(BaseModel):
     sms_body: str = Field(min_length=1, max_length=5000)
     sender: str = Field(default="")
     timestamp: Optional[int] = None
+    timezone_offset_minutes: int = Field(default=0, ge=-720, le=840)
     country_code: str = Field(default="IN", max_length=5)
+
+
+class BulkConvertRequest(BaseModel):
+    messages: list[SmsMessage] = Field(min_length=1, max_length=200000)
+    confidence_threshold: float = Field(default=0.70, ge=0.1, le=0.99)
+    write_review_file: bool = Field(default=False)
+    include_records: bool = Field(default=True)

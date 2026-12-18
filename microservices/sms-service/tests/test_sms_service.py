@@ -1,19 +1,27 @@
 from __future__ import annotations
 
 import asyncio
-import os
+import json
+import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from app.config import get_groq_model
-from app.groq_parser import GroqTemporarilyUnavailable, InvalidBatchOutput, parse_financial_sms
-from app.main import _format_preview_job_response, _run_preview_job, app, authenticated_user
+from app.config import get_engine_version
+from app.main import _format_preview_job_response, _run_preview_job, _scan_recoverable_jobs, app, authenticated_user
 from app.prefilter import fast_prefilter
 from app.recurrence_engine import detect_interval_frequency
-from app.schemas import ExtractedFinancialEntity, SmsMessage
-from app.service import compute_legacy_sms_fingerprint, compute_sms_fingerprint, preview_single_sms
+from app.schemas import SmsMessage
+from app.service import (
+    compute_legacy_sms_fingerprint,
+    compute_sms_fingerprint,
+    convert_bulk_sms,
+    convert_single_sms_offline,
+    preview_single_sms,
+)
 
 
 class TestPrefilter(unittest.TestCase):
@@ -62,134 +70,188 @@ class TestPrefilter(unittest.TestCase):
 
 class TestRecurrenceIntervals(unittest.TestCase):
     def test_monthly_interval_detection(self):
-        intervals = [30, 31, 29, 30]
-        result = detect_interval_frequency(intervals)
-        self.assertIsNotNone(result)
-        self.assertEqual(result[0], "monthly")
-        self.assertEqual(result[1], 30)
+        result = detect_interval_frequency([30, 31, 29, 30])
+        self.assertEqual(result, ("monthly", 30))
 
     def test_weekly_interval_detection(self):
-        intervals = [7, 7, 6, 8]
-        result = detect_interval_frequency(intervals)
-        self.assertIsNotNone(result)
-        self.assertEqual(result[0], "weekly")
-        self.assertEqual(result[1], 7)
+        result = detect_interval_frequency([7, 7, 6, 8])
+        self.assertEqual(result, ("weekly", 7))
 
     def test_irregular_interval_rejected(self):
-        intervals = [3, 45, 12]
-        result = detect_interval_frequency(intervals)
-        self.assertIsNone(result)
-
-
-class TestGroqParserIntegration(unittest.TestCase):
-    def setUp(self):
-        # Grace period for Groq free-tier TPM limit
-        import time
-        time.sleep(1.0)
-    def test_groq_net_banking(self):
-        sms = "Rs. 1,450.00 debited from A/c XX1234 on 02-Nov-26 to VPA swiggy@icici. Avl Bal: Rs 42,100.00."
-        entity = asyncio.run(parse_financial_sms(sms, sender="HDFCBK", country_code="IN"))
-        self.assertTrue(entity.is_financial)
-        self.assertEqual(entity.domain, "NET_BANKING")
-        self.assertEqual(entity.instrument_type, "bank")
-        self.assertAlmostEqual(entity.amount, 1450.0)
-
-    def test_groq_credit_card(self):
-        sms = "Spent Rs. 3,890.00 on Credit Card ending 9876 at AMAZON RETAIL. Available limit: Rs. 1,45,000.00."
-        entity = asyncio.run(parse_financial_sms(sms, sender="ICICIB", country_code="IN"))
-        self.assertTrue(entity.is_financial)
-        self.assertEqual(entity.domain, "CREDIT_CARD")
-        self.assertEqual(entity.instrument_type, "credit")
-        self.assertAlmostEqual(entity.amount, 3890.0)
-
-    def test_groq_bill_payment(self):
-        sms = "Bill of Rs. 4,120.00 generated for Card XX9876. Payment due on 15-Nov-26. Min due: Rs. 500."
-        entity = asyncio.run(parse_financial_sms(sms, sender="SBICRD", country_code="IN"))
-        self.assertTrue(entity.is_financial)
-        self.assertEqual(entity.domain, "BILL_PAYMENT")
-        self.assertAlmostEqual(entity.amount, 4120.0)
-        self.assertIsNotNone(entity.due_date)
-
-    def test_groq_subscription(self):
-        sms = "Standing instruction of Rs. 649.00 executed on Card XX9876 towards NETFLIX. Next debit: 02-Dec-26."
-        entity = asyncio.run(parse_financial_sms(sms, sender="HDFCBK", country_code="IN"))
-        self.assertTrue(entity.is_financial)
-        self.assertTrue(entity.is_recurring or entity.domain == "SUBSCRIPTION")
-        self.assertAlmostEqual(entity.amount, 649.0)
+        self.assertIsNone(detect_interval_frequency([3, 45, 12]))
 
 
 class TestApiEndpoints(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
 
-    def test_health_endpoint(self):
-        response = self.client.get("/health")
-        self.assertEqual(response.status_code, 200)
-        data = response.json()
-        self.assertEqual(data["status"], "ok")
-        self.assertEqual(data["model"], get_groq_model())
+    def test_health_and_root_endpoints(self):
+        for path in ("/", "/health"):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 200)
+            data = response.json()
+            self.assertEqual(data["status"], "ok")
+            self.assertEqual(data["engine"], get_engine_version())
+            self.assertEqual(data["mode"], "offline")
 
-    def test_sms_preview_requires_authentication(self):
-        response = self.client.post("/api/sms/preview", json={"messages": []})
-        self.assertIn(response.status_code, (401, 403))
+    def test_endpoints_require_authentication(self):
+        self.assertIn(self.client.post("/api/sms/preview", json={"messages": []}).status_code, (401, 403))
+        self.assertIn(self.client.post("/api/sms/convert", json={"messages": []}).status_code, (401, 403))
+
+
+class TestUniversalOfflineEngine(unittest.TestCase):
+    def _convert(self, body: str, sender: str = "AD-HDFCBK", ts: int = 1730540000000):
+        msg = SmsMessage(id="m1", sender=sender, body=body, timestamp=ts, timezone_offset_minutes=330)
+        return convert_single_sms_offline("u1", msg)
+
+    def test_upi_debit_with_credited_beneficiary_is_expense_not_income(self):
+        res = self._convert(
+            "Rs. 500.00 debited from A/c XX1234 on 02-Nov-26 and credited to VPA swiggy@icici (UPI Ref No 430712345678). Avl Bal: Rs 18,450.25.",
+            sender="VK-ICICIB-S",
+        )
+        self.assertEqual(res["status"], "candidate")
+        c = res["candidate"]
+        self.assertEqual(c["type"], "expense")
+        self.assertEqual(c["amount"], 500.0)
+        self.assertEqual(c["currency"], "INR")
+        self.assertEqual(c["institution_name"], "ICICI Bank")
+        self.assertEqual(c["account_mask"], "1234")
+        self.assertEqual(c["description"], "Swiggy")
+        self.assertEqual(c["category"], "Food & Dining")
+        self.assertEqual(c["date"], "2026-11-02")
+        self.assertEqual(c["reference_id"], "430712345678")
+        self.assertEqual(c["balance_after"], 18450.25)
+
+    def test_neft_credit_extracts_income_and_ignores_account_token_as_merchant(self):
+        res = self._convert(
+            "INR 85,000.00 credited to A/c XX5544 on 01/11/2026 by NEFT from ACME CORP SALARY. Ref UTRHDFC99887766. Avl Bal INR 1,45,000.00.",
+            sender="AD-HDFCBK",
+        )
+        self.assertEqual(res["status"], "candidate")
+        c = res["candidate"]
+        self.assertEqual(c["type"], "income")
+        self.assertEqual(c["amount"], 85000.0)
+        self.assertEqual(c["institution_name"], "HDFC Bank")
+        self.assertEqual(c["account_mask"], "5544")
+        self.assertNotIn("A/c", c["description"])
+        self.assertEqual(c["date"], "2026-11-01")
+
+    def test_credit_card_and_wallet_classification(self):
+        cc = self._convert(
+            "Spent Rs. 3,890.00 on Credit Card ending 9876 at AMAZON RETAIL on 12-Dec-26. Available limit: Rs. 1,45,000.00.",
+            sender="JM-SBICRD",
+        )
+        self.assertEqual(cc["status"], "candidate")
+        self.assertEqual(cc["candidate"]["instrument_type"], "credit")
+        self.assertEqual(cc["candidate"]["institution_name"], "SBI Card")
+        self.assertEqual(cc["candidate"]["description"], "Amazon")
+
+        wallet = self._convert(
+            "Rs. 240.00 paid from Paytm Wallet at Zomato on 14-Dec-26. Wallet Bal: Rs. 560.00.",
+            sender="AX-PAYTMB",
+        )
+        self.assertEqual(wallet["status"], "candidate")
+        self.assertEqual(wallet["candidate"]["instrument_type"], "cash")
+        self.assertEqual(wallet["candidate"]["description"], "Zomato")
+
+    def test_refund_reversal_failed_pending_scam_and_otp_with_amount(self):
+        refund = self._convert("Refund of Rs. 499.00 from Amazon credited back to Card XX9876 on 10-Dec-26.", sender="HDFCCC")
+        self.assertEqual(refund["status"], "candidate")
+        self.assertEqual(refund["record"]["outcome"], "refunded")
+        self.assertEqual(refund["candidate"]["type"], "income")
+
+        reversal = self._convert("Rs. 1,200.00 reversed back to your A/c XX4321 on 11-Dec-26. Ref 65432198.", sender="SBIINB")
+        self.assertEqual(reversal["status"], "candidate")
+        self.assertEqual(reversal["record"]["outcome"], "reversed")
+        self.assertEqual(reversal["candidate"]["type"], "income")
+
+        failed = self._convert("Transaction of Rs. 2,500.00 on Card XX1122 failed due to insufficient funds.", sender="AXISBK")
+        self.assertEqual(failed["status"], "review")
+        self.assertEqual(failed["record"]["outcome"], "failed")
+
+        pending = self._convert("PhonePe collect request of Rs. 800.00 pending approval from Rahul.", sender="PHONPE")
+        self.assertEqual(pending["status"], "review")
+        self.assertEqual(pending["record"]["outcome"], "pending")
+
+        scam = self._convert("Dear user, your KYC expired and account will be blocked. Update via http://bit.ly/kyc-alert Rs 10.", sender="9876543210")
+        self.assertEqual(scam["status"], "review")
+        self.assertEqual(scam["record"]["classification"], "SCAM")
+
+        otp = self._convert("OTP is 492810 for transaction of Rs. 1,999.00 at Flipkart. Valid for 5 mins. Do not share.", sender="HDFCBK")
+        self.assertEqual(otp["status"], "ignored")
+        self.assertEqual(otp["reason"], "OTP")
+
+    def test_unknown_template_and_zero_fabrication_nulls(self):
+        unknown_valid = self._convert("Acct *9981 spent INR 320.50 at Metro Rail on 12/11/2026", sender="NEWFIN")
+        self.assertEqual(unknown_valid["status"], "candidate")
+        self.assertEqual(unknown_valid["candidate"]["account_mask"], "9981")
+        self.assertEqual(unknown_valid["candidate"]["amount"], 320.5)
+
+        sparse = self._convert("Rs. 450 debited on 10-Nov-26", sender="UNKNOWN")
+        self.assertEqual(sparse["status"], "review")
+        self.assertIsNone(sparse["record"]["account_mask"])
+        self.assertIsNone(sparse["record"]["reference_id"])
+        self.assertIsNone(sparse["record"]["balance_after"])
+        self.assertIsNone(sparse["record"]["institution_name"])
+
+
+class TestBulkConvertAndScale(unittest.TestCase):
+    def test_bulk_convert_10k_messages_exports_review_file_and_dedupes(self):
+        base_ts = 1730000000000
+        samples = [
+            ("HDFCBK", "Rs. 450.00 debited from A/c XX1234 on 02-Nov-26 to VPA swiggy@icici. Avl Bal: Rs 12,000."),
+            ("SBIINB", "INR 1,200.00 credited to A/c XX4321 on 03-Nov-26 by NEFT from ACME CORP. Ref UTR11223344."),
+            ("VERIFY", "Your OTP is 849201 for Rs. 500 at Amazon. Do not share."),
+            ("SCAMMR", "URGENT: Your account will be blocked today! Click http://bit.ly/fake-kyc immediately."),
+            ("AXISBK", "Transaction of Rs. 999.00 on Card XX7788 declined due to insufficient balance."),
+        ]
+        msgs = [
+            SmsMessage(id=f"m{i}", sender=samples[i % 5][0], body=samples[i % 5][1], timestamp=base_ts + i * 1000)
+            for i in range(10000)
+        ]
+        # Inject an explicit exact duplicate of m0 with a different device ID
+        msgs.append(SmsMessage(id="dup-device-id", sender=" HDFCBK ", body=samples[0][1], timestamp=base_ts))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            res = convert_bulk_sms(msgs, user_id="u-scale", write_review_file=True, review_dir=Path(tmpdir))
+            summary = res["summary"]
+            self.assertEqual(summary["total_scanned"], 10001)
+            self.assertEqual(summary["verified_count"], 4000)
+            self.assertEqual(summary["review_count"], 4000)
+            self.assertEqual(summary["excluded_count"], 2000)
+            self.assertEqual(summary["duplicate_count"], 1)
+            self.assertLess(summary["processing_ms"], 5000)
+            self.assertIsNotNone(res["review_file"])
+            saved = json.loads(Path(res["review_file"]).read_text(encoding="utf-8"))
+            self.assertEqual(saved["count"], 4000)
+
+    def test_convert_endpoints_work_authenticated(self):
+        client = TestClient(app)
+        app.dependency_overrides[authenticated_user] = lambda: "user-1"
+        try:
+            payload = {
+                "messages": [
+                    {"id": "1", "sender": "HDFCBK", "body": "Rs. 250 debited from A/c XX1234 on 02-Nov-26 to VPA zomato@hdfc.", "timestamp": 1730540000000},
+                    {"id": "2", "sender": "OTP", "body": "Your OTP is 123456. Do not share.", "timestamp": 1730540001000},
+                    {"id": "3", "sender": "AXISBK", "body": "Txn of Rs. 900 on Card XX1111 failed due to wrong pin.", "timestamp": 1730540002000},
+                ]
+            }
+            resp = client.post("/api/sms/convert", json=payload)
+            self.assertEqual(resp.status_code, 200)
+            data = resp.json()
+            self.assertEqual(data["summary"]["verified_count"], 1)
+            self.assertEqual(data["summary"]["review_count"], 1)
+            self.assertEqual(data["summary"]["excluded_count"], 1)
+
+            ndjson_body = "\n".join(json.dumps(m) for m in payload["messages"]).encode("utf-8")
+            nd_resp = client.post("/api/sms/convert/ndjson", content=ndjson_body)
+            self.assertEqual(nd_resp.status_code, 200)
+            self.assertEqual(nd_resp.json()["summary"]["verified_count"], 1)
+        finally:
+            app.dependency_overrides.clear()
 
 
 class TestQueueBatchAndRetry(unittest.TestCase):
-    def test_partial_job_stays_running_while_retryable_items_exist(self):
-        job = {"id": "j1", "status": "partial", "total_messages": 4, "ignored_messages": 1, "last_error": "Retrying"}
-        items = [
-            {"status": "review_ready", "extracted_candidate": {"amount": 100}, "last_error": None},
-            {"status": "retryable", "extracted_candidate": None, "last_error": "Temporary"},
-            {"status": "ignored", "extracted_candidate": None, "last_error": None},
-        ]
-        res = _format_preview_job_response(job, items)
-        self.assertEqual(res["status"], "running")
-        self.assertIsNone(res["result"])
-        self.assertEqual(res["processed"], 3)
-
-        items[1]["status"] = "failed"
-        done = _format_preview_job_response(job, items)
-        self.assertEqual(done["status"], "completed")
-        self.assertEqual(done["result"]["retryable"], 1)
-        self.assertEqual(len(done["result"]["candidates"]), 1)
-
-    def test_single_sms_handles_invalid_output_and_provider_outage(self):
-        from unittest.mock import AsyncMock, MagicMock, patch
-
-        db = MagicMock()
-        db.table.return_value.select.return_value.eq.return_value.in_.return_value.limit.return_value.execute.return_value.data = []
-        msg = SmsMessage(id="m1", sender="HDFCBK", body="Rs. 250 debited at Coffee Day", timestamp=1730000000000)
-
-        with patch("app.service.parse_financial_sms", AsyncMock(side_effect=InvalidBatchOutput("bad json"))):
-            res = asyncio.run(preview_single_sms(db, "user-1", msg))
-        self.assertEqual(res["status"], "retryable")
-        self.assertEqual(res["error_code"], "invalid_output")
-        self.assertTrue(res["used_llm"])
-
-        with patch("app.service.parse_financial_sms", AsyncMock(side_effect=GroqTemporarilyUnavailable("429", retry_after=12.0))):
-            outage = asyncio.run(preview_single_sms(db, "user-2", msg))
-        self.assertEqual(outage["status"], "retryable")
-        self.assertEqual(outage["error_code"], "provider_unavailable")
-        self.assertEqual(outage["retry_after"], 12.0)
-
-    def test_fingerprint_is_device_independent_and_catches_legacy_rows(self):
-        from unittest.mock import MagicMock, patch
-
-        a = SmsMessage(id="android-101", sender="HDFCBK", body="Rs. 250 debited", timestamp=1730000000000)
-        b = SmsMessage(id="pasted-999", sender=" HDFCBK ", body="Rs.  250\ndebited", timestamp=1730000000000)
-        self.assertEqual(compute_sms_fingerprint("u1", a), compute_sms_fingerprint("u1", b))
-
-        legacy_digest = compute_legacy_sms_fingerprint("u1", a)
-        db = MagicMock()
-        db.table.return_value.select.return_value.eq.return_value.in_.return_value.limit.return_value.execute.return_value.data = [
-            {"sms_fingerprint": legacy_digest}
-        ]
-        with patch("app.service.parse_financial_sms") as llm:
-            res = asyncio.run(preview_single_sms(db, "u1", a))
-        self.assertEqual(res["status"], "duplicate")
-        self.assertFalse(res["used_llm"])
-        llm.assert_not_called()
-
     @staticmethod
     def _make_fake_db(state):
         class _Query:
@@ -293,95 +355,153 @@ class TestQueueBatchAndRetry(unittest.TestCase):
 
         return _FakeDb()
 
-    @staticmethod
-    def _advancing_sleep(state, sleep_calls):
-        from datetime import timedelta
-        import app.main as main_mod
+    def test_partial_job_stays_running_while_retryable_items_exist(self):
+        job = {"id": "j1", "status": "partial", "total_messages": 4, "ignored_messages": 1, "last_error": "Retrying"}
+        items = [
+            {"status": "review_ready", "extracted_candidate": {"amount": 100}, "last_error": None},
+            {"status": "retryable", "extracted_candidate": None, "last_error": "Temporary"},
+            {"status": "ignored", "extracted_candidate": None, "last_error": None},
+        ]
+        res = _format_preview_job_response(job, items)
+        self.assertEqual(res["status"], "running")
+        self.assertIsNone(res["result"])
+        self.assertEqual(res["processed"], 3)
 
-        async def _sleep(seconds):
-            sleep_calls.append(seconds)
-            past_iso = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
-            for row in state["sms_processing_items"]:
-                if row.get("status") == "retryable":
-                    row["next_attempt_at"] = past_iso
-            main_mod._next_llm_allowed_at = 0.0
+        items[1]["status"] = "failed"
+        done = _format_preview_job_response(job, items)
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual(done["result"]["retryable"], 1)
+        self.assertEqual(len(done["result"]["candidates"]), 1)
 
-        return _sleep
+    def test_fingerprint_is_device_independent_and_catches_legacy_rows(self):
+        from unittest.mock import MagicMock
 
-    def test_individual_queue_sends_one_sms_every_30s_and_retries_before_next(self):
-        from datetime import timedelta
-        from unittest.mock import AsyncMock, patch
-        import app.main as main_mod
+        a = SmsMessage(id="android-101", sender="HDFCBK", body="Rs. 250 debited from A/c XX1234", timestamp=1730000000000)
+        b = SmsMessage(id="pasted-999", sender=" HDFCBK ", body="Rs.  250\ndebited from A/c XX1234", timestamp=1730000000000)
+        self.assertEqual(compute_sms_fingerprint("u1", a), compute_sms_fingerprint("u1", b))
 
+        legacy_digest = compute_legacy_sms_fingerprint("u1", a)
+        db = MagicMock()
+        db.table.return_value.select.return_value.eq.return_value.in_.return_value.limit.return_value.execute.return_value.data = [
+            {"sms_fingerprint": legacy_digest}
+        ]
+        res = asyncio.run(preview_single_sms(db, "u1", a))
+        self.assertEqual(res["status"], "duplicate")
+
+    def test_offline_queue_worker_recovers_orphaned_rows_and_routes_uncertain_to_review(self):
         base_ts = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
+        stale_locked = (datetime.now(timezone.utc) - timedelta(seconds=300)).isoformat()
         state = {
             "sms_processing_jobs": [{
-                "id": "job-1",
+                "id": "job-offline",
                 "user_id": "user-1",
-                "status": "queued",
+                "status": "partial",
                 "ignored_messages": 0,
-                "total_messages": 3,
+                "total_messages": 4,
+                "updated_at": stale_locked,
             }],
             "sms_processing_items": [
                 {
-                    "id": f"item-{i}",
-                    "job_id": "job-1",
+                    "id": "i0",
+                    "job_id": "job-offline",
                     "user_id": "user-1",
-                    "source_message_id": f"m{i}",
-                    "fingerprint": f"{i:064x}",
+                    "source_message_id": "m0",
+                    "fingerprint": compute_sms_fingerprint("user-1", SmsMessage(id="m0", sender="HDFCBK", body="Rs. 450.00 debited from A/c XX1234 on 02-Nov-26 to VPA swiggy@icici.", timestamp=int(base_ts.timestamp() * 1000))),
                     "sender": "HDFCBK",
-                    "sms_body": f"Rs. {100 + i} debited",
-                    "message_timestamp": (base_ts + timedelta(seconds=i)).isoformat(),
+                    "sms_body": "Rs. 450.00 debited from A/c XX1234 on 02-Nov-26 to VPA swiggy@icici.",
+                    "message_timestamp": base_ts.isoformat(),
+                    "timezone_offset_minutes": 0,
+                    "status": "processing",
+                    "locked_at": stale_locked,
+                    "attempt_count": 1,
+                    "created_at": base_ts.isoformat(),
+                },
+                {
+                    "id": "i1",
+                    "job_id": "job-offline",
+                    "user_id": "user-1",
+                    "source_message_id": "m1",
+                    "fingerprint": "9" * 64,
+                    "sender": "HDFCBK",
+                    "sms_body": "Rs. 99 debited from A/c XX1234",
+                    "message_timestamp": (base_ts + timedelta(seconds=1)).isoformat(),
                     "timezone_offset_minutes": 0,
                     "status": "queued",
                     "attempt_count": 0,
-                    "created_at": (base_ts + timedelta(seconds=i)).isoformat(),
-                }
-                for i in range(3)
+                    "created_at": (base_ts + timedelta(seconds=1)).isoformat(),
+                },
+                {
+                    "id": "i2",
+                    "job_id": "job-offline",
+                    "user_id": "user-1",
+                    "source_message_id": "m2",
+                    "fingerprint": "8" * 64,
+                    "sender": "AXISBK",
+                    "sms_body": "Transaction of Rs. 999.00 on Card XX1111 declined due to insufficient funds.",
+                    "message_timestamp": (base_ts + timedelta(seconds=2)).isoformat(),
+                    "timezone_offset_minutes": 0,
+                    "status": "queued",
+                    "attempt_count": 0,
+                    "created_at": (base_ts + timedelta(seconds=2)).isoformat(),
+                },
+                {
+                    "id": "i3",
+                    "job_id": "job-offline",
+                    "user_id": "user-1",
+                    "source_message_id": "m3",
+                    "fingerprint": "7" * 64,
+                    "sender": "SCAM",
+                    "sms_body": "Your account will be blocked today, update KYC http://bit.ly/fake Rs. 10",
+                    "message_timestamp": (base_ts + timedelta(seconds=3)).isoformat(),
+                    "timezone_offset_minutes": 0,
+                    "status": "queued",
+                    "attempt_count": 0,
+                    "created_at": (base_ts + timedelta(seconds=3)).isoformat(),
+                },
             ],
-            "transactions": [],
+            "transactions": [{"user_id": "user-1", "sms_fingerprint": "9" * 64}],
         }
         fake_db = self._make_fake_db(state)
-        call_sequence: list[str] = []
-        failed_m0_once = False
-
-        async def fake_preview_single(_db, _uid, message, before_llm=None):
-            nonlocal failed_m0_once
-            if before_llm is not None:
-                await before_llm()
-            call_sequence.append(message.id)
-            if message.id == "m0" and not failed_m0_once:
-                failed_m0_once = True
-                return {"status": "retryable", "error": "rate_limit", "error_code": "provider_unavailable", "retry_after": 30.0, "used_llm": True}
-            return {
-                "status": "candidate",
-                "used_llm": True,
-                "candidate": {"fingerprint": f"{int(message.id[1:]):064x}", "amount": 100.0},
-            }
-
-        sleep_calls: list[float] = []
-        main_mod._next_llm_allowed_at = 0.0
         with (
             patch("app.main.supabase", return_value=fake_db),
             patch("app.service.supabase", return_value=fake_db),
-            patch("app.main.preview_single_sms", side_effect=fake_preview_single),
-            patch("app.main.SMS_QUEUE_INTERVAL_SECONDS", 30.0),
-            patch("app.main.asyncio.sleep", side_effect=self._advancing_sleep(state, sleep_calls)),
         ):
-            asyncio.run(_run_preview_job("job-1", "user-1"))
-        main_mod._next_llm_allowed_at = 0.0
+            asyncio.run(_run_preview_job("job-offline", "user-1"))
 
-        # m0 retried and succeeded before moving to m1, then m2
-        self.assertEqual(call_sequence, ["m0", "m0", "m1", "m2"])
-        # 3 inter-SMS waits (retry m0->m0, m0->m1, m1->m2) >= 29s each; no trailing sleep after m2
-        self.assertEqual(len(sleep_calls), 3)
-        self.assertTrue(all(sec >= 29.0 for sec in sleep_calls))
-        self.assertEqual(state["sms_processing_jobs"][0]["status"], "review_ready")
-        self.assertEqual(state["sms_processing_jobs"][0]["processed_messages"], 3)
+        statuses = {row["id"]: row["status"] for row in state["sms_processing_items"]}
+        self.assertEqual(statuses, {"i0": "review_ready", "i1": "duplicate", "i2": "failed", "i3": "failed"})
+        self.assertEqual(state["sms_processing_jobs"][0]["status"], "partial")
+
+        client = TestClient(app)
+        app.dependency_overrides[authenticated_user] = lambda: "user-1"
+        try:
+            with patch("app.main.supabase", return_value=fake_db):
+                exported = client.get("/api/sms/preview/job-offline/export")
+                self.assertEqual(exported.status_code, 200)
+                exp_body = exported.json()
+                self.assertEqual(exp_body["summary"]["verified_count"], 1)
+                self.assertEqual(exp_body["summary"]["review_count"], 2)
+                self.assertEqual(exp_body["summary"]["duplicate_count"], 1)
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_scan_recoverable_jobs_recovers_stale_processing_and_skips_fresh_running(self):
+        now = datetime.now(timezone.utc)
+        state = {
+            "sms_processing_jobs": [
+                {"id": "job-fresh-running", "user_id": "u1", "status": "running", "updated_at": now.isoformat(), "delete_after": (now + timedelta(days=1)).isoformat()},
+                {"id": "job-partial-orphan", "user_id": "u1", "status": "partial", "updated_at": (now - timedelta(minutes=5)).isoformat(), "delete_after": (now + timedelta(days=1)).isoformat()},
+            ],
+            "sms_processing_items": [
+                {"id": "p1", "job_id": "job-partial-orphan", "status": "processing", "locked_at": (now - timedelta(minutes=5)).isoformat()},
+            ],
+        }
+        fake_db = self._make_fake_db(state)
+        with patch("app.main.supabase", return_value=fake_db):
+            ready = _scan_recoverable_jobs()
+        self.assertEqual([j["id"] for j in ready], ["job-partial-orphan"])
 
     def test_latest_preview_and_dismiss_endpoints(self):
-        from unittest.mock import patch
-
         fp_ready = "a" * 64
         fp_committed = "b" * 64
         state = {
@@ -438,177 +558,6 @@ class TestQueueBatchAndRetry(unittest.TestCase):
                 self.assertIsNone(state["sms_processing_items"][0]["extracted_candidate"])
         finally:
             app.dependency_overrides.clear()
-
-    def test_recovers_orphaned_processing_and_skips_sleep_for_local_duplicates(self):
-        from datetime import timedelta
-        from unittest.mock import patch
-        import app.main as main_mod
-
-        base_ts = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
-        stale_locked = (datetime.now(timezone.utc) - timedelta(seconds=300)).isoformat()
-        state = {
-            "sms_processing_jobs": [{
-                "id": "job-sync",
-                "user_id": "user-1",
-                "status": "partial",
-                "ignored_messages": 0,
-                "total_messages": 3,
-                "updated_at": stale_locked,
-            }],
-            "sms_processing_items": [
-                {
-                    "id": "item-orphan",
-                    "job_id": "job-sync",
-                    "user_id": "user-1",
-                    "source_message_id": "m0",
-                    "fingerprint": f"{0:064x}",
-                    "sender": "HDFCBK",
-                    "sms_body": "Rs. 100 debited",
-                    "message_timestamp": base_ts.isoformat(),
-                    "timezone_offset_minutes": 0,
-                    "status": "processing",
-                    "locked_at": stale_locked,
-                    "attempt_count": 1,
-                    "created_at": base_ts.isoformat(),
-                },
-                {
-                    "id": "item-dup",
-                    "job_id": "job-sync",
-                    "user_id": "user-1",
-                    "source_message_id": "m1",
-                    "fingerprint": f"{99:064x}",
-                    "sender": "HDFCBK",
-                    "sms_body": "Rs. 99 debited",
-                    "message_timestamp": (base_ts + timedelta(seconds=1)).isoformat(),
-                    "timezone_offset_minutes": 0,
-                    "status": "queued",
-                    "attempt_count": 0,
-                    "created_at": (base_ts + timedelta(seconds=1)).isoformat(),
-                },
-                {
-                    "id": "item-2",
-                    "job_id": "job-sync",
-                    "user_id": "user-1",
-                    "source_message_id": "m2",
-                    "fingerprint": f"{2:064x}",
-                    "sender": "HDFCBK",
-                    "sms_body": "Rs. 102 debited",
-                    "message_timestamp": (base_ts + timedelta(seconds=2)).isoformat(),
-                    "timezone_offset_minutes": 0,
-                    "status": "queued",
-                    "attempt_count": 0,
-                    "created_at": (base_ts + timedelta(seconds=2)).isoformat(),
-                },
-            ],
-            "transactions": [{"user_id": "user-1", "sms_fingerprint": f"{99:064x}"}],
-        }
-        fake_db = self._make_fake_db(state)
-        calls: list[str] = []
-        sleep_calls: list[float] = []
-
-        async def fake_preview_single(_db, _uid, message, before_llm=None):
-            if before_llm is not None:
-                await before_llm()
-            calls.append(message.id)
-            return {
-                "status": "candidate",
-                "used_llm": True,
-                "candidate": {"fingerprint": f"{int(message.id[1:]):064x}", "amount": 100.0},
-            }
-
-        main_mod._next_llm_allowed_at = 0.0
-        with (
-            patch("app.main.supabase", return_value=fake_db),
-            patch("app.service.supabase", return_value=fake_db),
-            patch("app.main.preview_single_sms", side_effect=fake_preview_single),
-            patch("app.main.SMS_QUEUE_INTERVAL_SECONDS", 30.0),
-            patch("app.main.asyncio.sleep", side_effect=self._advancing_sleep(state, sleep_calls)),
-        ):
-            asyncio.run(_run_preview_job("job-sync", "user-1"))
-        main_mod._next_llm_allowed_at = 0.0
-
-        # m1 skipped locally without LLM call; m0 reclaimed first, then m2
-        self.assertEqual(calls, ["m0", "m2"])
-        self.assertEqual(state["sms_processing_items"][1]["status"], "duplicate")
-        self.assertEqual(state["sms_processing_jobs"][0]["status"], "review_ready")
-        self.assertEqual(len(sleep_calls), 1)
-        self.assertGreaterEqual(sleep_calls[0], 29.0)
-
-    def test_scan_recoverable_jobs_recovers_stale_processing_and_skips_fresh_running(self):
-        from datetime import timedelta
-        from unittest.mock import patch
-        from app.main import _scan_recoverable_jobs
-
-        now = datetime.now(timezone.utc)
-        state = {
-            "sms_processing_jobs": [
-                {"id": "job-fresh-running", "user_id": "u1", "status": "running", "updated_at": now.isoformat(), "delete_after": (now + timedelta(days=1)).isoformat()},
-                {"id": "job-partial-orphan", "user_id": "u1", "status": "partial", "updated_at": (now - timedelta(minutes=5)).isoformat(), "delete_after": (now + timedelta(days=1)).isoformat()},
-            ],
-            "sms_processing_items": [
-                {"id": "p1", "job_id": "job-partial-orphan", "status": "processing", "locked_at": (now - timedelta(minutes=5)).isoformat()},
-            ],
-        }
-        fake_db = self._make_fake_db(state)
-        with patch("app.main.supabase", return_value=fake_db):
-            ready = _scan_recoverable_jobs()
-        self.assertEqual([j["id"] for j in ready], ["job-partial-orphan"])
-
-    def test_retry_after_header_and_rate_limit_token_refund(self):
-        from unittest.mock import AsyncMock, MagicMock, patch
-        import groq
-        import httpx
-        from app.groq_parser import ProviderFailure, _call_groq, _retry_after_seconds, _usage_windows
-
-        req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
-        resp = httpx.Response(429, headers={"x-ratelimit-reset-tokens": "1m5.5s"}, request=req)
-        err = groq.RateLimitError("Rate limit reached. Please try again in 8.4s.", response=resp, body=None)
-        self.assertAlmostEqual(_retry_after_seconds(err), 65.5)
-
-        _usage_windows["groq"].clear()
-        mock_client = MagicMock()
-        mock_client.chat.completions.create = AsyncMock(side_effect=err)
-        with patch("app.groq_parser.get_client", return_value=mock_client):
-            with self.assertRaises(ProviderFailure):
-                asyncio.run(_call_groq("Rs. 10 debited", "SYS", 256, False))
-        self.assertEqual(len(_usage_windows["groq"]), 0)
-
-    def test_invalid_output_caps_retries_earlier_than_provider_outage(self):
-        from datetime import timedelta
-        from unittest.mock import AsyncMock, patch
-
-        base_ts = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
-        state = {
-            "sms_processing_jobs": [{"id": "job-inv", "user_id": "u1", "status": "queued", "ignored_messages": 0, "total_messages": 1}],
-            "sms_processing_items": [{
-                "id": "i-inv",
-                "job_id": "job-inv",
-                "user_id": "u1",
-                "source_message_id": "m0",
-                "fingerprint": f"{1:064x}",
-                "sender": "HDFCBK",
-                "sms_body": "Malformed trigger",
-                "message_timestamp": base_ts.isoformat(),
-                "timezone_offset_minutes": 0,
-                "status": "queued",
-                "attempt_count": 0,
-                "created_at": base_ts.isoformat(),
-            }],
-            "transactions": [],
-        }
-        fake_db = self._make_fake_db(state)
-        preview_mock = AsyncMock(return_value={"status": "retryable", "error": "bad", "error_code": "invalid_output", "used_llm": True})
-        sleep_calls: list[float] = []
-        with (
-            patch("app.main.supabase", return_value=fake_db),
-            patch("app.service.supabase", return_value=fake_db),
-            patch("app.main.preview_single_sms", preview_mock),
-            patch("app.main.asyncio.sleep", side_effect=self._advancing_sleep(state, sleep_calls)),
-        ):
-            asyncio.run(_run_preview_job("job-inv", "u1"))
-        self.assertEqual(preview_mock.await_count, 2)
-        self.assertEqual(state["sms_processing_items"][0]["status"], "failed")
-        self.assertEqual(state["sms_processing_jobs"][0]["status"], "partial")
 
 
 if __name__ == "__main__":

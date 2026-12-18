@@ -30,20 +30,8 @@ def required_env(name: str) -> str:
     return value
 
 
-def get_groq_api_key() -> str:
-    return required_env("GROQ_API_KEY")
-
-
-def get_groq_model() -> str:
-    return os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip() or "openai/gpt-oss-20b"
-
-
-def get_gemini_api_key() -> str:
-    return required_env("GEMINI_API_KEY")
-
-
-def get_gemini_model() -> str:
-    return os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+def get_engine_version() -> str:
+    return "universal-offline-v1"
 
 
 def get_jwt_secret() -> str:
