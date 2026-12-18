@@ -5,6 +5,7 @@ import * as TaskManager from "expo-task-manager";
 
 const SMS_BACKGROUND_JOBS_KEY = "finsight.sms.background-jobs.v1";
 const SMS_PENDING_REVIEW_KEY = "finsight.sms.pending-review.v1";
+const SMS_LAST_TIMESTAMP_KEY = "finsight.sms.last-timestamp.v1";
 export const SMS_PREVIEW_BACKGROUND_TASK = "finsight-sms-preview-status";
 
 type SmsReaderBackgroundNative = {
@@ -71,6 +72,7 @@ export async function removeSmsBackgroundJob(jobId: string): Promise<void> {
 export async function clearSmsBackgroundJobs(): Promise<void> {
   await AsyncStorage.removeItem(SMS_BACKGROUND_JOBS_KEY);
   await AsyncStorage.removeItem(SMS_PENDING_REVIEW_KEY);
+  await AsyncStorage.removeItem(SMS_LAST_TIMESTAMP_KEY);
   if (Platform.OS === "android") await SmsReaderNative?.cancelAllJobMonitors?.().catch(() => {});
   if (Platform.OS === "ios") await IosSmsBridge?.clearAuth?.().catch(() => {});
   try {
@@ -95,6 +97,24 @@ export async function getSmsPendingReview(): Promise<{ jobId: string; result: un
 
 export async function clearSmsPendingReview(): Promise<void> {
   await AsyncStorage.removeItem(SMS_PENDING_REVIEW_KEY);
+}
+
+export async function getSmsLastTimestamp(): Promise<number> {
+  try {
+    const raw = await AsyncStorage.getItem(SMS_LAST_TIMESTAMP_KEY);
+    const num = Number(raw || 0);
+    return Number.isFinite(num) && num > 0 ? num : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function saveSmsLastTimestamp(timestampMs: number): Promise<void> {
+  if (!Number.isFinite(timestampMs) || timestampMs <= 0) return;
+  const current = await getSmsLastTimestamp();
+  if (timestampMs > current) {
+    await AsyncStorage.setItem(SMS_LAST_TIMESTAMP_KEY, String(Math.floor(timestampMs)));
+  }
 }
 
 export async function consumeAndroidCompletedReviews(): Promise<Array<{ jobId: string; status: string; result?: unknown; error?: string | null }>> {

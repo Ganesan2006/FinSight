@@ -222,6 +222,7 @@ export function SettingsScreen({ E, ctx }: ScreenProps) {
             smsScanSummary={sms.smsScanSummary}
             hasMoreOlderSms={sms.hasMoreOlderSms}
             scanOlderSms={sms.scanOlderSms}
+            dismissCandidates={sms.dismissCandidates}
             commitSms={sms.commitSms}
           />
           <IosShortcutBridgeCard ctx={ctx} />

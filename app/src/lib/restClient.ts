@@ -186,6 +186,7 @@ export interface SmsInboxMessage { id: string; sender: string; body: string; tim
 export interface SmsCandidate { fingerprint: string; amount: number; currency: string; type: "income" | "expense"; category: string; description: string; date: string; institution_name?: string; account_mask?: string; instrument_type?: "bank" | "credit" | "cash"; account_id?: string | null }
 export interface SmsPreview { scanned: number; duplicates: number; ignored: number; retryable?: number; errors?: string[]; candidates: SmsCandidate[] }
 export interface SmsPreviewJob { job_id: string; status: "queued" | "running" | "completed" | "failed"; processed: number; total: number; result?: SmsPreview | null; error?: string | null }
+export interface LatestSmsPreviewJob { job_id: string | null; status: "queued" | "running" | "completed" | "failed" | "none"; processed: number; total: number; result?: SmsPreview | null; error?: string | null; last_processed_timestamp?: number | null }
 export interface SmsImportSummary { imported: number; duplicates: number; created_accounts: Array<{ id: string; name: string; currency: string }>; errors: Array<{ fingerprint: string; error: string }>; historyWarning?: string }
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export async function apiPreviewSms(
@@ -202,6 +203,14 @@ export async function apiPreviewSms(
 
 export function apiGetSmsPreviewJob(jobId: string): Promise<SmsPreviewJob> {
   return request<SmsPreviewJob>(`/api/sms/preview/${encodeURIComponent(jobId)}`);
+}
+
+export function apiGetLatestSmsPreview(): Promise<LatestSmsPreviewJob> {
+  return request<LatestSmsPreviewJob>("/api/sms/preview/latest");
+}
+
+export function apiDismissSmsCandidates(fingerprints: string[]): Promise<{ dismissed: number }> {
+  return request<{ dismissed: number }>("/api/sms/dismiss", { method: "POST", body: { fingerprints } });
 }
 
 function abortError() {

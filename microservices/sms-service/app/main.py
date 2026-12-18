@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import random
+import re
 import time
 from collections import defaultdict, deque
 from uuid import UUID, uuid4
@@ -18,15 +20,21 @@ from app.config import (
     get_groq_model,
 )
 from app.prefilter import fast_prefilter
-from app.groq_parser import GroqTemporarilyUnavailable, parse_financial_sms
+from app.groq_parser import GroqTemporarilyUnavailable, parse_financial_sms, provider_cooldown_remaining
 from app.schemas import (
     ImportRequest,
     ParseTestRequest,
     PreviewResult,
     SmsCommitRequest,
+    SmsDismissRequest,
     SmsMessage,
 )
-from app.service import compute_sms_fingerprint, preview_sms_batch, supabase
+from app.service import (
+    compute_legacy_sms_fingerprint,
+    compute_sms_fingerprint,
+    preview_sms_batch,
+    supabase,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,9 +49,11 @@ _preview_rate_events: dict[str, deque[tuple[float, int]]] = defaultdict(deque)
 _preview_rate_lock = asyncio.Lock()
 _active_jobs: set[str] = set()
 MAX_ITEM_ATTEMPTS = 5
+SMS_CLAIM_BATCH_SIZE = 12
 LLM_BATCH_TOKEN_BUDGET = 4500
 LLM_BATCH_BASE_TOKENS = 1450
 MAX_LLM_BATCH_ITEMS = 6
+HEX_64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _estimate_item_tokens(sender: str, body: str) -> int:
@@ -175,55 +185,137 @@ async def _run_preview_job(job_id: str, user_id: str) -> None:
             lambda: supabase().table("sms_processing_jobs").update({"status": "running", "started_at": datetime.now(timezone.utc).isoformat()}).eq("id", job_id).execute()
         )
         while True:
-            claimed = await asyncio.to_thread(
-                lambda: supabase().rpc("claim_sms_processing_items", {"p_job_id": job_id, "p_batch_size": 12}).execute().data or []
-            )
+            def _claim_or_next_wait() -> tuple[list[dict[str, Any]], float | None]:
+                db = supabase()
+                # Check if an earlier batch still has retryable items waiting on backoff before claiming the next 12.
+                waiting = (
+                    db.table("sms_processing_items")
+                    .select("next_attempt_at")
+                    .eq("job_id", job_id)
+                    .eq("status", "retryable")
+                    .order("next_attempt_at")
+                    .limit(1)
+                    .execute()
+                    .data
+                    or []
+                )
+                if waiting:
+                    due_at = datetime.fromisoformat(waiting[0]["next_attempt_at"].replace("Z", "+00:00"))
+                    delay = (due_at - datetime.now(timezone.utc)).total_seconds()
+                    if delay > 0:
+                        return [], min(60.0, delay)
+                rows = db.rpc("claim_sms_processing_items", {"p_job_id": job_id, "p_batch_size": SMS_CLAIM_BATCH_SIZE}).execute().data or []
+                return rows, None
+
+            claimed, wait_seconds = await asyncio.to_thread(_claim_or_next_wait)
+            if wait_seconds is not None:
+                await asyncio.sleep(wait_seconds)
+                continue
             if not claimed:
                 break
-            batches = _build_token_batches(claimed)
 
-            for token_batch in batches:
-                batch_messages = [SmsMessage(
-                    id=item["source_message_id"], sender=item.get("sender") or "",
-                    body=item["sms_body"] or "", timestamp=int(datetime.fromisoformat(item["message_timestamp"].replace("Z", "+00:00")).timestamp() * 1000),
-                    timezone_offset_minutes=item.get("timezone_offset_minutes", 0),
-                ) for item in token_batch]
-                try:
-                    results = await preview_sms_batch(None, user_id, batch_messages)
-                except Exception as err:
-                    results = [{"status": "retryable", "error": "batch_failed"}] * len(token_batch)
-                    logger.warning("SMS token batch failed (%s)", type(err).__name__)
+            # Process this batch of up to 12 items completely before claiming the next batch of 12.
+            pending_in_batch = list(claimed)
+            while pending_in_batch:
+                batches = _build_token_batches(pending_in_batch)
+                next_retry_items: list[dict[str, Any]] = []
+                max_backoff = 0.0
 
-                def _persist_batch_results() -> None:
+                for token_batch in batches:
+                    batch_messages = [SmsMessage(
+                        id=item["source_message_id"], sender=item.get("sender") or "",
+                        body=item["sms_body"] or "", timestamp=int(datetime.fromisoformat(item["message_timestamp"].replace("Z", "+00:00")).timestamp() * 1000),
+                        timezone_offset_minutes=item.get("timezone_offset_minutes", 0),
+                    ) for item in token_batch]
+                    try:
+                        results = await preview_sms_batch(None, user_id, batch_messages)
+                    except Exception as err:
+                        results = [{"status": "retryable", "error": "batch_failed", "retry_after": provider_cooldown_remaining() or None}] * len(token_batch)
+                        logger.warning("SMS token batch failed (%s)", type(err).__name__)
+
+                    def _persist_batch_results() -> tuple[list[dict[str, Any]], float]:
+                        db = supabase()
+                        retry_items: list[dict[str, Any]] = []
+                        batch_wait = 0.0
+                        for item, result in zip(token_batch, results):
+                            try:
+                                if result.get("status") == "candidate":
+                                    update = {"status": "review_ready", "extracted_candidate": result["candidate"], "sms_body": None, "last_error": None, "locked_at": None}
+                                elif result.get("status") == "duplicate":
+                                    update = {"status": "duplicate", "extracted_candidate": None, "sms_body": None, "last_error": None, "locked_at": None}
+                                elif result.get("status") == "ignored":
+                                    update = {"status": "ignored", "extracted_candidate": None, "sms_body": None, "last_error": None, "locked_at": None}
+                                elif result.get("status") == "retryable":
+                                    raise GroqTemporarilyUnavailable(
+                                        result.get("error") or "Temporary parser error",
+                                        retry_after=result.get("retry_after"),
+                                    )
+                                else:
+                                    raise RuntimeError("Unexpected parser status")
+                                db.table("sms_processing_items").update(update).eq("id", item["id"]).execute()
+                            except Exception as err:
+                                attempts = int(item.get("attempt_count") or 1)
+                                terminal = attempts >= MAX_ITEM_ATTEMPTS
+                                provider_wait = float(getattr(err, "retry_after", None) or 0.0)
+                                backoff = max(provider_wait, provider_cooldown_remaining(), min(120.0, 15.0 * (2 ** max(0, attempts - 1))))
+                                db.table("sms_processing_items").update({
+                                    "status": "failed" if terminal else "retryable",
+                                    "last_error_code": type(err).__name__,
+                                    "last_error": "Temporary parser/provider error" if not terminal else "Retry limit reached; start a new scan to retry.",
+                                    "sms_body": item.get("sms_body"),
+                                    "next_attempt_at": (datetime.now(timezone.utc) + timedelta(seconds=backoff)).isoformat(),
+                                    "locked_at": None,
+                                }).eq("id", item["id"]).execute()
+                                logger.warning("SMS queue item %s attempt %d failed (%s)", item["id"], attempts, type(err).__name__)
+                                if not terminal:
+                                    retry_items.append({**item, "attempt_count": attempts + 1})
+                                    batch_wait = max(batch_wait, backoff)
+                        return retry_items, batch_wait
+
+                    failed_sub_items, sub_wait = await asyncio.to_thread(_persist_batch_results)
+                    next_retry_items.extend(failed_sub_items)
+                    max_backoff = max(max_backoff, sub_wait)
+
+                def _update_progress() -> None:
                     db = supabase()
-                    for item, result in zip(token_batch, results):
-                        try:
-                            if result.get("status") == "candidate":
-                                update = {"status": "review_ready", "extracted_candidate": result["candidate"], "sms_body": None, "last_error": None, "locked_at": None}
-                            elif result.get("status") == "duplicate":
-                                update = {"status": "duplicate", "extracted_candidate": None, "sms_body": None, "last_error": None, "locked_at": None}
-                            elif result.get("status") == "ignored":
-                                update = {"status": "ignored", "extracted_candidate": None, "sms_body": None, "last_error": None, "locked_at": None}
-                            elif result.get("status") == "retryable":
-                                raise GroqTemporarilyUnavailable(result.get("error") or "Temporary parser error")
-                            else:
-                                raise RuntimeError("Unexpected parser status")
-                            db.table("sms_processing_items").update(update).eq("id", item["id"]).execute()
-                        except Exception as err:
-                            attempts = int(item.get("attempt_count") or 1)
-                            terminal = attempts >= MAX_ITEM_ATTEMPTS
-                            retry_seconds = min(3600, 30 * (2 ** max(0, attempts - 1)))
-                            db.table("sms_processing_items").update({
-                                "status": "failed" if terminal else "retryable",
-                                "last_error_code": type(err).__name__,
-                                "last_error": "Temporary parser/provider error" if not terminal else "Retry limit reached; start a new scan to retry.",
-                                "sms_body": item.get("sms_body"),
-                                "next_attempt_at": (datetime.now(timezone.utc) + timedelta(seconds=retry_seconds)).isoformat(),
-                                "locked_at": None,
-                            }).eq("id", item["id"]).execute()
-                            logger.warning("SMS queue item %s attempt %d failed (%s)", item["id"], attempts, type(err).__name__)
+                    job_row = db.table("sms_processing_jobs").select("ignored_messages").eq("id", job_id).limit(1).execute().data or []
+                    base_ignored = int(job_row[0]["ignored_messages"]) if job_row else 0
+                    counts = db.table("sms_processing_items").select("status").eq("job_id", job_id).execute().data or []
+                    done_items = sum(1 for r in counts if r["status"] in ("review_ready", "ignored", "duplicate", "failed"))
+                    db.table("sms_processing_jobs").update({
+                        "processed_messages": base_ignored + done_items,
+                        "last_error": f"Rate limit reached; retrying {len(next_retry_items)} item(s) in {int(max_backoff)}s." if next_retry_items else None,
+                    }).eq("id", job_id).execute()
 
-                await asyncio.to_thread(_persist_batch_results)
+                await asyncio.to_thread(_update_progress)
+
+                if not next_retry_items:
+                    break
+
+                await asyncio.sleep(max_backoff + random.uniform(0.25, 1.0))
+
+                def _reclaim_current_batch() -> list[dict[str, Any]]:
+                    db = supabase()
+                    now_iso = datetime.now(timezone.utc).isoformat()
+                    reclaimed: list[dict[str, Any]] = []
+                    for item in next_retry_items:
+                        res = (
+                            db.table("sms_processing_items")
+                            .update({
+                                "status": "processing",
+                                "attempt_count": item["attempt_count"],
+                                "locked_at": now_iso,
+                            })
+                            .eq("id", item["id"])
+                            .eq("status", "retryable")
+                            .execute()
+                            .data
+                            or []
+                        )
+                        reclaimed.extend(res)
+                    return reclaimed
+
+                pending_in_batch = await asyncio.to_thread(_reclaim_current_batch)
 
         def _finalize_job() -> None:
             db = supabase()
@@ -267,7 +359,7 @@ async def preview_sms(
     """
     await enforce_preview_limits(user_id, len(payload.messages))
     job_id = str(uuid4())
-    filtered_rows: list[dict[str, Any]] = []
+    candidates_to_check: list[tuple[SmsMessage, str, str]] = []
     seen_fingerprints: set[str] = set()
     ignored = 0
     for message in payload.messages:
@@ -280,38 +372,72 @@ async def preview_sms(
             ignored += 1
             continue
         seen_fingerprints.add(fingerprint)
-        message_time = datetime.fromtimestamp(message.timestamp / 1000, timezone.utc).isoformat()
-        filtered_rows.append({
-            "job_id": job_id,
-            "user_id": user_id,
-            "fingerprint": fingerprint,
-            "source_message_id": message.id,
-            "sender": message.sender,
-            "sms_body": message.body,
-            "message_timestamp": message_time,
-            "timezone_offset_minutes": message.timezone_offset_minutes,
-            "token_estimate": _estimate_item_tokens(message.sender, message.body),
-            "status": "queued",
-        })
-    initial_status = "queued" if filtered_rows else "review_ready"
+        candidates_to_check.append((message, fingerprint, compute_legacy_sms_fingerprint(user_id, message)))
 
-    def _enqueue_job() -> None:
+    def _enqueue_job() -> tuple[list[dict[str, Any]], int]:
         db = supabase()
+        queued_rows: list[dict[str, Any]] = []
+        skipped_known = 0
+        if candidates_to_check:
+            lookup = list(dict.fromkeys([fp for _, fp, leg in candidates_to_check for fp in (fp, leg)]))
+            committed_rows = (
+                db.table("transactions")
+                .select("sms_fingerprint")
+                .eq("user_id", user_id)
+                .in_("sms_fingerprint", lookup)
+                .execute()
+                .data
+                or []
+            )
+            known_item_rows = (
+                db.table("sms_processing_items")
+                .select("fingerprint,status")
+                .eq("user_id", user_id)
+                .in_("fingerprint", lookup)
+                .in_("status", ["queued", "processing", "retryable", "review_ready", "ignored", "duplicate"])
+                .execute()
+                .data
+                or []
+            )
+            already_handled = {row["sms_fingerprint"] for row in committed_rows if row.get("sms_fingerprint")}
+            already_handled.update(row["fingerprint"] for row in known_item_rows if row.get("fingerprint"))
+
+            for message, fingerprint, legacy_fp in candidates_to_check:
+                if fingerprint in already_handled or legacy_fp in already_handled:
+                    skipped_known += 1
+                    continue
+                message_time = datetime.fromtimestamp(message.timestamp / 1000, timezone.utc).isoformat()
+                queued_rows.append({
+                    "job_id": job_id,
+                    "user_id": user_id,
+                    "fingerprint": fingerprint,
+                    "source_message_id": message.id,
+                    "sender": message.sender,
+                    "sms_body": message.body,
+                    "message_timestamp": message_time,
+                    "timezone_offset_minutes": message.timezone_offset_minutes,
+                    "token_estimate": _estimate_item_tokens(message.sender, message.body),
+                    "status": "queued",
+                })
+
+        initial_status = "queued" if queued_rows else "review_ready"
+        total_ignored = ignored + skipped_known
         db.table("sms_processing_jobs").insert({
             "id": job_id,
             "user_id": user_id,
             "status": initial_status,
             "total_messages": len(payload.messages),
-            "filtered_messages": len(filtered_rows),
-            "ignored_messages": ignored,
-            "processed_messages": ignored,
-            **({"completed_at": datetime.now(timezone.utc).isoformat()} if not filtered_rows else {}),
+            "filtered_messages": len(queued_rows),
+            "ignored_messages": total_ignored,
+            "processed_messages": total_ignored,
+            **({"completed_at": datetime.now(timezone.utc).isoformat()} if not queued_rows else {}),
         }).execute()
-        if filtered_rows:
-            db.table("sms_processing_items").insert(filtered_rows).execute()
+        if queued_rows:
+            db.table("sms_processing_items").insert(queued_rows).execute()
+        return queued_rows, skipped_known
 
     try:
-        await asyncio.to_thread(_enqueue_job)
+        filtered_rows, _skipped = await asyncio.to_thread(_enqueue_job)
     except Exception as exc:
         logger.exception("Could not persist SMS preview job for user %s", user_id)
         raise HTTPException(status_code=503, detail="Could not safely queue this SMS scan. Please retry.") from exc
@@ -343,6 +469,103 @@ def _format_preview_job_response(job: dict[str, Any], items: list[dict[str, Any]
         "result": result,
         "error": job.get("last_error"),
     }
+
+
+@app.get("/api/sms/preview/latest")
+async def get_latest_preview(user_id: str = Depends(authenticated_user)) -> dict[str, Any]:
+    """Return active scan progress or unreviewed candidates persisted across sessions."""
+    def _load_latest() -> dict[str, Any]:
+        db = supabase()
+        jobs = (
+            db.table("sms_processing_jobs")
+            .select("*")
+            .eq("user_id", user_id)
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        last_processed = (
+            db.table("sms_processing_items")
+            .select("message_timestamp")
+            .eq("user_id", user_id)
+            .in_("status", ["review_ready", "ignored", "duplicate"])
+            .order("message_timestamp", desc=True)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        last_ts = None
+        if last_processed and last_processed[0].get("message_timestamp"):
+            last_ts = int(datetime.fromisoformat(last_processed[0]["message_timestamp"].replace("Z", "+00:00")).timestamp() * 1000)
+
+        if jobs:
+            latest_job = jobs[0]
+            job_items = db.table("sms_processing_items").select("status,extracted_candidate,last_error").eq("job_id", latest_job["id"]).execute().data or []
+            formatted = _format_preview_job_response(latest_job, job_items)
+            if formatted["status"] in ("queued", "running"):
+                return {**formatted, "last_processed_timestamp": last_ts}
+
+        ready_rows = (
+            db.table("sms_processing_items")
+            .select("fingerprint,extracted_candidate")
+            .eq("user_id", user_id)
+            .eq("status", "review_ready")
+            .order("message_timestamp", desc=True)
+            .limit(100)
+            .execute()
+            .data
+            or []
+        )
+        candidates = [row["extracted_candidate"] for row in ready_rows if row.get("extracted_candidate")]
+        if candidates:
+            fps = [row["fingerprint"] for row in ready_rows if row.get("fingerprint")]
+            committed = (
+                db.table("transactions")
+                .select("sms_fingerprint")
+                .eq("user_id", user_id)
+                .in_("sms_fingerprint", fps)
+                .execute()
+                .data
+                or []
+            )
+            committed_set = {row["sms_fingerprint"] for row in committed if row.get("sms_fingerprint")}
+            if committed_set:
+                db.table("sms_processing_items").update({"status": "duplicate", "extracted_candidate": None}).eq("user_id", user_id).in_("fingerprint", list(committed_set)).execute()
+            candidates = [c for c in candidates if c.get("fingerprint") not in committed_set]
+
+        if candidates:
+            latest_job = jobs[0] if jobs else {"id": "persisted", "total_messages": len(candidates), "ignored_messages": 0}
+            return {
+                "job_id": latest_job["id"],
+                "status": "completed",
+                "processed": len(candidates),
+                "total": len(candidates),
+                "result": PreviewResult(
+                    scanned=latest_job.get("total_messages", len(candidates)),
+                    duplicates=0,
+                    ignored=latest_job.get("ignored_messages", 0),
+                    retryable=0,
+                    errors=[],
+                    candidates=candidates,
+                ).model_dump(),
+                "error": None,
+                "last_processed_timestamp": last_ts,
+            }
+
+        return {
+            "job_id": jobs[0]["id"] if jobs else None,
+            "status": "none",
+            "processed": 0,
+            "total": 0,
+            "result": None,
+            "error": None,
+            "last_processed_timestamp": last_ts,
+        }
+
+    return await asyncio.to_thread(_load_latest)
 
 
 @app.get("/api/sms/preview/{job_id}")
@@ -425,8 +648,10 @@ async def commit_sms(payload: SmsCommitRequest, user_id: str = Depends(authentic
             result_data = result.data if isinstance(result.data, dict) else {}
             if result_data.get("duplicate"):
                 duplicates += 1
+                db.table("sms_processing_items").update({"status": "duplicate", "extracted_candidate": None, "sms_body": None}).eq("user_id", user_id).eq("fingerprint", candidate.fingerprint).execute()
             elif result_data:
                 imported += 1
+                db.table("sms_processing_items").update({"status": "duplicate", "extracted_candidate": None, "sms_body": None}).eq("user_id", user_id).eq("fingerprint", candidate.fingerprint).execute()
                 if result_data.get("account_created") and result_data.get("account"):
                     account = result_data["account"]
                     created_accounts.append({"id": account["id"], "name": account["name"], "currency": account["currency"]})
@@ -435,6 +660,29 @@ async def commit_sms(payload: SmsCommitRequest, user_id: str = Depends(authentic
         return {"imported": imported, "duplicates": duplicates, "created_accounts": created_accounts, "errors": errors}
 
     return await asyncio.to_thread(_commit_all)
+
+
+@app.post("/api/sms/dismiss")
+async def dismiss_sms(payload: SmsDismissRequest, user_id: str = Depends(authenticated_user)) -> dict[str, int]:
+    fps = [fp.lower() for fp in payload.fingerprints if HEX_64_RE.match(fp.lower())]
+    if not fps:
+        raise HTTPException(status_code=400, detail="Provide valid SMS fingerprints to dismiss.")
+
+    def _dismiss() -> int:
+        updated = (
+            supabase()
+            .table("sms_processing_items")
+            .update({"status": "ignored", "extracted_candidate": None, "sms_body": None})
+            .eq("user_id", user_id)
+            .eq("status", "review_ready")
+            .in_("fingerprint", fps)
+            .execute()
+            .data
+            or []
+        )
+        return len(updated)
+
+    return {"dismissed": await asyncio.to_thread(_dismiss)}
 
 
 @app.post("/api/sms/import")

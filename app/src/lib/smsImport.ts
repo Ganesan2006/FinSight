@@ -4,7 +4,13 @@ import * as Notifications from "expo-notifications";
 import * as TaskManager from "expo-task-manager";
 import { API_URL, apiPreviewSms, getAuthToken } from "./restClient";
 import type { SmsInboxMessage, SmsPreview } from "./restClient";
-import { removeSmsBackgroundJob, saveSmsBackgroundJob, SMS_PREVIEW_BACKGROUND_TASK } from "./smsBackgroundState";
+import {
+  getSmsLastTimestamp,
+  removeSmsBackgroundJob,
+  saveSmsBackgroundJob,
+  saveSmsLastTimestamp,
+  SMS_PREVIEW_BACKGROUND_TASK,
+} from "./smsBackgroundState";
 import "./smsBackgroundTask";
 
 type SmsBatchResult = {
@@ -59,16 +65,28 @@ async function prepareLocalSmsNotifications(): Promise<boolean> {
   }
 }
 
+export async function hasUnscannedAndroidSms(afterTimestamp: number): Promise<boolean> {
+  if (Platform.OS !== "android" || !SmsReader?.readBatch) return false;
+  try {
+    const granted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
+    if (!granted) return false;
+    const batch = await SmsReader.readBatch(1, 0, afterTimestamp, true, 500);
+    return batch.messages.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 export async function previewRecentSms(
   onProgress?: (processed: number, total: number, backgroundNotificationsAvailable?: boolean) => void,
   signal?: AbortSignal,
-  options?: { beforeTimestamp?: number },
+  options?: { beforeTimestamp?: number; afterTimestamp?: number },
 ): Promise<SmsScanResult> {
   if (Platform.OS !== "android") throw new Error("SMS import is available on Android only.");
   if (!SmsReader) throw new Error("The Android SMS module is missing. Rebuild the app with `npx expo run:android`.");
   const permission = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_SMS, {
     title: "Import payment messages",
-    message: "Finance Copilot scans recent SMS messages on your device using regex, sends up to 100 matching alerts per batch through your signed-in backend, and never stores raw SMS text in the ledger.",
+    message: "Finance Copilot scans new SMS messages on your device using regex, sends up to 100 matching alerts per batch through your signed-in backend, and never stores raw SMS text in the ledger.",
     buttonPositive: "Allow",
     buttonNegative: "Cancel",
   });
@@ -76,9 +94,10 @@ export async function previewRecentSms(
   const backgroundNotificationsAvailable = await prepareLocalSmsNotifications();
 
   const beforeTs = options?.beforeTimestamp ?? 0;
+  const afterTs = beforeTs > 0 ? 0 : (options?.afterTimestamp ?? await getSmsLastTimestamp());
   let batchMeta: SmsBatchResult;
   if (SmsReader.readBatch) {
-    batchMeta = await SmsReader.readBatch(100, beforeTs, 0, true, 2500);
+    batchMeta = await SmsReader.readBatch(100, beforeTs, afterTs, true, 2500);
   } else {
     const legacy = await SmsReader.readRecent(100);
     batchMeta = { messages: legacy, scannedRaw: legacy.length, hasMore: false, nextBeforeTimestamp: null };
@@ -96,6 +115,7 @@ export async function previewRecentSms(
     };
   }
 
+  const maxMessageTs = Math.max(...batchMeta.messages.map((m) => Number(m.timestamp || 0)));
   const messages = batchMeta.messages.map((message) => ({
     ...message,
     timezone_offset_minutes: -new Date(message.timestamp).getTimezoneOffset(),
@@ -111,6 +131,7 @@ export async function previewRecentSms(
         jobId = startedJobId;
         const token = await getAuthToken();
         await saveSmsBackgroundJob(startedJobId, { apiUrl: API_URL, authToken: token });
+        if (maxMessageTs > 0 && beforeTs === 0) await saveSmsLastTimestamp(maxMessageTs);
       },
       signal,
     );

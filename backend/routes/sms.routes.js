@@ -1,7 +1,7 @@
 const express = require("express");
 const db = require("../db");
 const { requireAuth } = require("../core/auth");
-const { forwardSmsPreview, forwardSmsPreviewStatus, forwardSmsPreviewRetry, forwardSmsCommit } = require("../service/sms.service");
+const { forwardSmsPreview, forwardSmsLatestPreview, forwardSmsPreviewStatus, forwardSmsPreviewRetry, forwardSmsCommit, forwardSmsDismiss } = require("../service/sms.service");
 
 const router = express.Router();
 
@@ -17,6 +17,11 @@ router.post("/sms/preview", requireAuth, async (req, res) => {
     }
   }
   const result = await forwardSmsPreview(messages, req.headers.authorization);
+  res.status(result.status).json(result.body);
+});
+
+router.get("/sms/preview/latest", requireAuth, async (req, res) => {
+  const result = await forwardSmsLatestPreview(req.headers.authorization);
   res.status(result.status).json(result.body);
 });
 
@@ -62,6 +67,16 @@ router.post("/sms/commit", requireAuth, async (req, res) => {
       body.historyWarning = "Transactions were processed, but this import could not be added to history.";
     }
   }
+  res.status(result.status).json(result.body);
+});
+
+router.post("/sms/dismiss", requireAuth, async (req, res) => {
+  const fingerprints = req.body?.fingerprints;
+  if (!Array.isArray(fingerprints) || !fingerprints.length || fingerprints.length > 100
+    || !fingerprints.every((fp) => /^[a-f0-9]{64}$/i.test(String(fp || "")))) {
+    return res.status(400).json({ error: "Provide up to 100 valid SMS fingerprints to dismiss." });
+  }
+  const result = await forwardSmsDismiss(fingerprints, req.headers.authorization);
   res.status(result.status).json(result.body);
 });
 

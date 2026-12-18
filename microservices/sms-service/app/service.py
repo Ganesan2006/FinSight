@@ -146,24 +146,24 @@ def _build_candidate(user_id: str, message: SmsMessage, digest: str, extracted) 
 
 async def _parse_pending_with_bisection(
     pending: list[tuple[int, str, str, datetime, SmsMessage]],
-) -> list[Any]:
+) -> tuple[list[Any], float | None]:
     """Isolate poison-pill SMS items by bisecting only on invalid-output batch failures."""
     payload = [
         {"sender": msg.sender or "UNKNOWN", "timestamp": msg_dt.isoformat(), "country": "IN", "sms": msg.body}
         for _, _, _, msg_dt, msg in pending
     ]
     try:
-        return await parse_financial_sms_batch(payload)
-    except InvalidBatchOutput:
+        return await parse_financial_sms_batch(payload), None
+    except InvalidBatchOutput as exc:
         if len(pending) == 1:
-            return [None]
+            return [None], exc.retry_after
         mid = len(pending) // 2
-        return (
-            await _parse_pending_with_bisection(pending[:mid])
-            + await _parse_pending_with_bisection(pending[mid:])
-        )
-    except GroqTemporarilyUnavailable:
-        return [None] * len(pending)
+        left_entities, left_wait = await _parse_pending_with_bisection(pending[:mid])
+        right_entities, right_wait = await _parse_pending_with_bisection(pending[mid:])
+        waits = [w for w in (left_wait, right_wait) if w is not None]
+        return left_entities + right_entities, max(waits) if waits else None
+    except GroqTemporarilyUnavailable as exc:
+        return [None] * len(pending), exc.retry_after
 
 
 async def preview_sms_batch(db: Client | None, user_id: str, messages: list[SmsMessage]) -> list[dict[str, Any]]:
@@ -203,8 +203,14 @@ async def preview_sms_batch(db: Client | None, user_id: str, messages: list[SmsM
         pending.append((index, digest, cache_key, msg_dt, message))
 
     if pending:
-        entities = await _parse_pending_with_bisection(pending)
+        entities, retry_after = await _parse_pending_with_bisection(pending)
         for (index, digest, _cache_key, _msg_dt, message), entity in zip(pending, entities):
             if entity is not None:
                 results[index] = _build_candidate(user_id, message, digest, entity)
+            else:
+                results[index] = {
+                    "status": "retryable",
+                    "error": "Message was not processed.",
+                    **({"retry_after": retry_after} if retry_after is not None else {}),
+                }
     return [result or {"status": "retryable", "error": "Message was not processed."} for result in results]

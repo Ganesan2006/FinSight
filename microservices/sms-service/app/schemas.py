@@ -46,6 +46,10 @@ class SmsCommitRequest(BaseModel):
     transactions: list[SmsCommitCandidate] = Field(max_length=100)
 
 
+class SmsDismissRequest(BaseModel):
+    fingerprints: list[str] = Field(min_length=1, max_length=100)
+
+
 class TransactionItem(BaseModel):
     id: Optional[str] = None
     account_id: Optional[str] = None

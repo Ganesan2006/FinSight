@@ -51,7 +51,9 @@ async function forwardSms(path, payload, authorization) {
 }
 
 const forwardSmsPreview = (messages, authorization) => forwardSms("/api/sms/preview", { messages }, authorization);
+const forwardSmsLatestPreview = (authorization) => forwardSmsPreviewStatus("latest", authorization);
 const forwardSmsCommit = (transactions, authorization) => forwardSms("/api/sms/commit", { transactions }, authorization);
+const forwardSmsDismiss = (fingerprints, authorization) => forwardSms("/api/sms/dismiss", { fingerprints }, authorization);
 
 async function forwardSmsPreviewStatus(jobId, authorization) {
   try {
@@ -74,4 +76,12 @@ async function forwardSmsPreviewStatus(jobId, authorization) {
 
 const forwardSmsPreviewRetry = (jobId, authorization) => forwardSms(`/api/sms/preview/${encodeURIComponent(jobId)}/retry`, {}, authorization);
 
-module.exports = { forwardSmsPreview, forwardSmsPreviewStatus, forwardSmsPreviewRetry, forwardSmsCommit, checkSmsService };
+module.exports = {
+  forwardSmsPreview,
+  forwardSmsLatestPreview,
+  forwardSmsPreviewStatus,
+  forwardSmsPreviewRetry,
+  forwardSmsCommit,
+  forwardSmsDismiss,
+  checkSmsService,
+};

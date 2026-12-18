@@ -14,6 +14,7 @@ import {
   getSmsBackgroundJobs,
   getSmsPendingReview,
   removeSmsBackgroundJob,
+  saveSmsLastTimestamp,
   saveSmsPendingReview,
 } from "../../lib/smsBackgroundState";
 
@@ -173,7 +174,24 @@ export function useSmsImportFlow(E: Engine) {
       }
 
       const [jobs, shortcutJobIds] = await Promise.all([getSmsBackgroundJobs(), getIosShortcutJobIds()]);
-      const latestJobId = shortcutJobIds[shortcutJobIds.length - 1] || jobs[jobs.length - 1]?.jobId;
+      let latestJobId = shortcutJobIds[shortcutJobIds.length - 1] || jobs[jobs.length - 1]?.jobId;
+      if (!latestJobId) {
+        try {
+          const latest = await rest.apiGetLatestSmsPreview();
+          if (cancelled) return;
+          if (latest.last_processed_timestamp) await saveSmsLastTimestamp(latest.last_processed_timestamp);
+          if (latest.status === "completed" && latest.result?.candidates?.length) {
+            await saveSmsPendingReview({ jobId: latest.job_id || "persisted", result: latest.result });
+            applyPreviewResult(latest.result, latest.job_id || "persisted");
+            return;
+          }
+          if ((latest.status === "queued" || latest.status === "running") && latest.job_id) {
+            latestJobId = latest.job_id;
+          }
+        } catch {
+          return;
+        }
+      }
       if (!latestJobId || cancelled) return;
       try {
         const state = await rest.apiGetSmsPreviewJob(latestJobId);
@@ -246,6 +264,32 @@ export function useSmsImportFlow(E: Engine) {
 
   const syncSms = () => runAndroidScan();
   const scanOlderSms = () => (olderBeforeTimestamp ? runAndroidScan(olderBeforeTimestamp) : Promise.resolve());
+
+  const dismissCandidates = async (fingerprints: string[]) => {
+    if (!fingerprints.length) return;
+    const fpSet = new Set(fingerprints);
+    const remaining = smsCandidates.filter((item) => !fpSet.has(item.fingerprint));
+    setSmsCandidates(remaining);
+    try {
+      if (E.cloud) await rest.apiDismissSmsCandidates(fingerprints);
+    } catch { /* Keep local UI dismissed even if offline; next sync reconciles. */ }
+    if (remaining.length) {
+      const meta = pendingSummaryRef.current;
+      await saveSmsPendingReview({
+        jobId: meta?.jobId || "pending",
+        result: {
+          scanned: meta?.scanned ?? remaining.length,
+          duplicates: meta?.duplicates ?? 0,
+          ignored: (meta?.ignored ?? 0) + fingerprints.length,
+          retryable: meta?.retryable,
+          errors: meta?.errors,
+          candidates: remaining.map(({ selected: _s, commit_error: _e, amountText: _a, ...c }) => c),
+        },
+      });
+    } else {
+      await clearSmsPendingReview();
+    }
+  };
 
   const parsePastedSms = async (rawText: string) => {
     const chunks = rawText
@@ -376,6 +420,7 @@ export function useSmsImportFlow(E: Engine) {
     hasMoreOlderSms: Boolean(olderBeforeTimestamp),
     syncSms,
     scanOlderSms,
+    dismissCandidates,
     parsePastedSms,
     commitSms,
   };
@@ -403,6 +448,7 @@ export function SmsReviewList({
   smsScanSummary,
   hasMoreOlderSms,
   scanOlderSms,
+  dismissCandidates,
   commitSms,
 }: {
   E: Engine;
@@ -414,6 +460,7 @@ export function SmsReviewList({
   smsScanSummary: string;
   hasMoreOlderSms?: boolean;
   scanOlderSms?: () => Promise<void>;
+  dismissCandidates?: (fingerprints: string[]) => Promise<void>;
   commitSms: (approved?: boolean) => Promise<void>;
 }) {
   return (
@@ -541,6 +588,11 @@ export function SmsReviewList({
             );
           })()}
           <Text style={ctx.s.meta}>Transaction date · {candidate.date}</Text>
+          {dismissCandidates && (
+            <Pressable accessibilityRole="button" style={{ alignSelf: "flex-start", paddingVertical: 6 }} onPress={() => { void dismissCandidates([candidate.fingerprint]); }}>
+              <Text style={{ color: ctx.T.muted, fontSize: 10, fontWeight: "600" }}>Ignore this SMS</Text>
+            </Pressable>
+          )}
           {!!candidate.commit_error && <Text accessibilityRole="alert" style={ctx.s.help}>{candidate.commit_error}</Text>}
         </View>
       ))}
@@ -552,6 +604,11 @@ export function SmsReviewList({
             onPress={() => { void commitSms(); }}
             disabled={smsBusy || !E.cloud}
           />
+          {dismissCandidates && (
+            <Pressable accessibilityRole="button" style={[ctx.s.ghostBtn, { marginTop: 8 }]} onPress={() => { void dismissCandidates(smsCandidates.map((item) => item.fingerprint)); }}>
+              <Text style={{ color: ctx.T.muted, fontSize: 11, fontWeight: "700" }}>Dismiss all</Text>
+            </Pressable>
+          )}
         </View>
       )}
       {!!smsMessage && !smsBusy && <Text accessibilityLiveRegion="polite" style={[ctx.s.help, { marginTop: 8 }]}>{smsMessage}</Text>}

@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.config import get_groq_model
 from app.groq_parser import GroqTemporarilyUnavailable, InvalidBatchOutput, parse_financial_sms
-from app.main import MAX_LLM_BATCH_ITEMS, _build_token_batches, _format_preview_job_response, app
+from app.main import MAX_LLM_BATCH_ITEMS, _build_token_batches, _format_preview_job_response, _run_preview_job, app, authenticated_user
 from app.prefilter import fast_prefilter
 from app.recurrence_engine import detect_interval_frequency
 from app.schemas import ExtractedFinancialEntity, SmsMessage
@@ -206,6 +206,205 @@ class TestQueueBatchAndRetry(unittest.TestCase):
             res = asyncio.run(preview_sms_batch(db, "u1", [a]))
         self.assertEqual(res[0]["status"], "duplicate")
         llm.assert_not_called()
+
+    @staticmethod
+    def _make_fake_db(state):
+        class _Query:
+            def __init__(self, name):
+                self.name = name
+                self._op = "select"
+                self._patch = None
+                self._filters = []
+                self._order = None
+                self._limit = None
+
+            def select(self, *_cols):
+                self._op = "select"
+                return self
+
+            def update(self, patch):
+                self._op = "update"
+                self._patch = patch
+                return self
+
+            def eq(self, col, val):
+                self._filters.append(("eq", col, val))
+                return self
+
+            def in_(self, col, vals):
+                self._filters.append(("in", col, set(vals)))
+                return self
+
+            def order(self, col, desc=False):
+                self._order = (col, desc)
+                return self
+
+            def limit(self, n):
+                self._limit = n
+                return self
+
+            def execute(self):
+                rows = [
+                    r for r in state[self.name]
+                    if all((r.get(c) == v if op == "eq" else r.get(c) in v) for op, c, v in self._filters)
+                ]
+                if self._op == "update":
+                    for r in rows:
+                        r.update(self._patch)
+                    return type("Resp", (), {"data": [dict(r) for r in rows]})()
+                if self._order:
+                    col, desc = self._order
+                    rows.sort(key=lambda r: r.get(col) or "", reverse=desc)
+                if self._limit is not None:
+                    rows = rows[: self._limit]
+                return type("Resp", (), {"data": [dict(r) for r in rows]})()
+
+        class _FakeDb:
+            def table(self, name):
+                return _Query(name)
+
+            def rpc(self, name, params):
+                assert name == "claim_sms_processing_items"
+                now = datetime.now(timezone.utc)
+                eligible = []
+                for row in state["sms_processing_items"]:
+                    if row["job_id"] != params["p_job_id"]:
+                        continue
+                    if row["status"] == "queued":
+                        eligible.append(row)
+                    elif row["status"] == "retryable":
+                        due = row.get("next_attempt_at")
+                        if not due or datetime.fromisoformat(due.replace("Z", "+00:00")) <= now:
+                            eligible.append(row)
+                claimed = eligible[: params["p_batch_size"]]
+                for row in claimed:
+                    row["status"] = "processing"
+                    row["attempt_count"] = int(row.get("attempt_count") or 0) + 1
+                data = [dict(r) for r in claimed]
+                return type("Rpc", (), {"execute": lambda _self: type("Resp", (), {"data": data})()})()
+
+        return _FakeDb()
+
+    def test_sequential_batch_of_12_waits_for_rate_limit_before_next_batch(self):
+        from datetime import timedelta
+        from unittest.mock import AsyncMock, patch
+
+        base_ts = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
+        state = {
+            "sms_processing_jobs": [{
+                "id": "job-1",
+                "user_id": "user-1",
+                "status": "queued",
+                "ignored_messages": 0,
+                "total_messages": 14,
+            }],
+            "sms_processing_items": [
+                {
+                    "id": f"item-{i}",
+                    "job_id": "job-1",
+                    "user_id": "user-1",
+                    "source_message_id": f"m{i}",
+                    "fingerprint": f"{i:064x}",
+                    "sender": "HDFCBK",
+                    "sms_body": f"Rs. {100 + i} debited",
+                    "message_timestamp": (base_ts + timedelta(seconds=i)).isoformat(),
+                    "timezone_offset_minutes": 0,
+                    "status": "queued",
+                    "attempt_count": 0,
+                    "created_at": (base_ts + timedelta(seconds=i)).isoformat(),
+                }
+                for i in range(14)
+            ],
+            "transactions": [],
+        }
+        fake_db = self._make_fake_db(state)
+        call_sequence: list[list[str]] = []
+        failed_once = False
+
+        async def fake_preview_batch(_db, _uid, messages):
+            nonlocal failed_once
+            ids = [m.id for m in messages]
+            call_sequence.append(ids)
+            if not failed_once and ids[0] == "m0":
+                failed_once = True
+                return [{"status": "retryable", "error": "rate_limit", "retry_after": 1.0} for _ in messages]
+            return [{"status": "candidate", "candidate": {"fingerprint": f"{int(m.id[1:]):064x}", "amount": 100.0}} for m in messages]
+
+        sleep_mock = AsyncMock()
+        with (
+            patch("app.main.supabase", return_value=fake_db),
+            patch("app.service.supabase", return_value=fake_db),
+            patch("app.main.preview_sms_batch", side_effect=fake_preview_batch),
+            patch("app.main.asyncio.sleep", sleep_mock),
+        ):
+            asyncio.run(_run_preview_job("job-1", "user-1"))
+
+        first_batch_2_idx = next(i for i, batch in enumerate(call_sequence) if any(int(mid[1:]) >= 12 for mid in batch))
+        seen_before_batch_2 = {mid for batch in call_sequence[:first_batch_2_idx] for mid in batch}
+        self.assertEqual(seen_before_batch_2, {f"m{i}" for i in range(12)})
+        self.assertTrue(any(call.args[0] >= 1.0 for call in sleep_mock.await_args_list))
+        self.assertEqual(state["sms_processing_jobs"][0]["status"], "review_ready")
+        self.assertEqual(state["sms_processing_jobs"][0]["processed_messages"], 14)
+
+    def test_latest_preview_and_dismiss_endpoints(self):
+        from unittest.mock import patch
+
+        fp_ready = "a" * 64
+        fp_committed = "b" * 64
+        state = {
+            "sms_processing_jobs": [{
+                "id": "job-9",
+                "user_id": "user-1",
+                "status": "review_ready",
+                "total_messages": 2,
+                "ignored_messages": 0,
+                "created_at": "2026-12-18T10:00:00+00:00",
+            }],
+            "sms_processing_items": [
+                {
+                    "id": "i1",
+                    "job_id": "job-9",
+                    "user_id": "user-1",
+                    "fingerprint": fp_ready,
+                    "status": "review_ready",
+                    "message_timestamp": "2026-12-18T10:05:00+00:00",
+                    "extracted_candidate": {"fingerprint": fp_ready, "amount": 250.0, "description": "Coffee"},
+                    "last_error": None,
+                },
+                {
+                    "id": "i2",
+                    "job_id": "job-9",
+                    "user_id": "user-1",
+                    "fingerprint": fp_committed,
+                    "status": "review_ready",
+                    "message_timestamp": "2026-12-18T10:04:00+00:00",
+                    "extracted_candidate": {"fingerprint": fp_committed, "amount": 99.0, "description": "Already committed"},
+                    "last_error": None,
+                },
+            ],
+            "transactions": [{"user_id": "user-1", "sms_fingerprint": fp_committed}],
+        }
+
+        fake_db = self._make_fake_db(state)
+        client = TestClient(app)
+        app.dependency_overrides[authenticated_user] = lambda: "user-1"
+        try:
+            with patch("app.main.supabase", return_value=fake_db):
+                latest = client.get("/api/sms/preview/latest")
+                self.assertEqual(latest.status_code, 200)
+                body = latest.json()
+                self.assertEqual(body["status"], "completed")
+                self.assertEqual([c["fingerprint"] for c in body["result"]["candidates"]], [fp_ready])
+                self.assertIsNotNone(body["last_processed_timestamp"])
+                self.assertEqual(state["sms_processing_items"][1]["status"], "duplicate")
+
+                dismiss = client.post("/api/sms/dismiss", json={"fingerprints": [fp_ready]})
+                self.assertEqual(dismiss.status_code, 200)
+                self.assertEqual(dismiss.json(), {"dismissed": 1})
+                self.assertEqual(state["sms_processing_items"][0]["status"], "ignored")
+                self.assertIsNone(state["sms_processing_items"][0]["extracted_candidate"])
+        finally:
+            app.dependency_overrides.clear()
 
 
 if __name__ == "__main__":

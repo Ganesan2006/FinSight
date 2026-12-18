@@ -207,3 +207,45 @@ test("GET /api/sync returns gzip-compressed JSON when accepted", async () => {
     assert.equal(parsed.transactions.length, 25);
   });
 });
+
+test("GET /api/sms/preview/latest and POST /api/sms/dismiss forward and validate payloads", async () => {
+  const calls = [];
+  const realFetch = global.fetch;
+  await withServer(async (baseUrl) => {
+    global.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.url;
+      if (url.startsWith(baseUrl)) return realFetch(input, init);
+      calls.push({ url, method: init?.method, body: init?.body ? JSON.parse(init.body) : null });
+      const payload = url.endsWith("/latest")
+        ? { job_id: "j1", status: "none", processed: 0, total: 0, result: null, error: null, last_processed_timestamp: null }
+        : { dismissed: 1 };
+      return new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    try {
+      const latest = await fetch(`${baseUrl}/api/sms/preview/latest`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      assert.equal(latest.status, 200);
+      assert.ok(calls[0].url.endsWith("/api/sms/preview/latest"));
+
+      const invalid = await fetch(`${baseUrl}/api/sms/dismiss`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify({ fingerprints: ["not-64-hex"] }),
+      });
+      assert.equal(invalid.status, 400);
+
+      const fp = "a".repeat(64);
+      const valid = await fetch(`${baseUrl}/api/sms/dismiss`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify({ fingerprints: [fp] }),
+      });
+      assert.equal(valid.status, 200);
+      assert.deepEqual(await valid.json(), { dismissed: 1 });
+      assert.deepEqual(calls[1].body, { fingerprints: [fp] });
+    } finally {
+      global.fetch = realFetch;
+    }
+  });
+});

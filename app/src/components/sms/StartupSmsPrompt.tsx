@@ -9,7 +9,15 @@ import type { Ctx } from "../glass/primitives";
 import { Field, PrimaryButton } from "../glass/primitives";
 import { AdaptiveDialog } from "../web/WebDialog";
 import { IosShortcutBridgeCard, SmsReviewList, useSmsImportFlow } from "./SmsImportPanel";
-import { getIosShortcutJobIds, getSmsBackgroundJobs, getSmsPendingReview } from "../../lib/smsBackgroundState";
+import * as rest from "../../lib/restClient";
+import { hasUnscannedAndroidSms } from "../../lib/smsImport";
+import {
+  getIosShortcutJobIds,
+  getSmsBackgroundJobs,
+  getSmsLastTimestamp,
+  getSmsPendingReview,
+  saveSmsLastTimestamp,
+} from "../../lib/smsBackgroundState";
 
 const SNOOZE_KEY = "finsight.sms.prompt.snoozeDate";
 const STARTUP_DELAY_MS = 1500;
@@ -37,13 +45,29 @@ export function StartupSmsPrompt({ E, ctx }: { E: Engine; ctx: Ctx }) {
     (async () => {
       let hasPendingWork = false;
       try {
-        const [pending, jobs, shortcutJobs] = await Promise.all([
+        const [pending, jobs, shortcutJobs, localTs] = await Promise.all([
           getSmsPendingReview(),
           getSmsBackgroundJobs(),
           getIosShortcutJobIds(),
+          getSmsLastTimestamp(),
         ]);
         hasPendingWork = Boolean((pending?.result as any)?.candidates?.length || jobs.length || shortcutJobs.length);
+        let watermark = localTs;
+        if (!hasPendingWork && E.cloud) {
+          const latest = await rest.apiGetLatestSmsPreview().catch(() => null);
+          if (latest?.last_processed_timestamp) {
+            watermark = Math.max(watermark, latest.last_processed_timestamp);
+            await saveSmsLastTimestamp(watermark);
+          }
+          hasPendingWork = Boolean(
+            latest && (latest.status === "queued" || latest.status === "running" || (latest.status === "completed" && latest.result?.candidates?.length)),
+          );
+        }
         if (!hasPendingWork) {
+          if (Platform.OS === "android" && watermark > 0) {
+            const hasNew = await hasUnscannedAndroidSms(watermark);
+            if (!hasNew || cancelled) return;
+          }
           const snoozedDate = await AsyncStorage.getItem(SNOOZE_KEY);
           const todayKey = new Date().toISOString().slice(0, 10);
           if (snoozedDate === todayKey || cancelled) return;
@@ -178,6 +202,7 @@ export function StartupSmsPrompt({ E, ctx }: { E: Engine; ctx: Ctx }) {
         smsScanSummary={flow.smsScanSummary}
         hasMoreOlderSms={flow.hasMoreOlderSms}
         scanOlderSms={flow.scanOlderSms}
+        dismissCandidates={flow.dismissCandidates}
         commitSms={flow.commitSms}
       />
       <IosShortcutBridgeCard ctx={ctx} />

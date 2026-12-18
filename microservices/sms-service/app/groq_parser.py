@@ -27,6 +27,9 @@ _provider_cooldown: dict[str, float] = {"groq": 0.0, "gemini": 0.0}
 
 class GroqTemporarilyUnavailable(Exception):
     """No configured AI provider could complete a valid parse."""
+    def __init__(self, message: str, retry_after: float | None = None):
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 class InvalidBatchOutput(GroqTemporarilyUnavailable):
@@ -136,6 +139,14 @@ def _provider_error_code(exc: Exception) -> str | None:
     return None
 
 
+def provider_cooldown_remaining() -> float:
+    """Shortest remaining cooldown across configured providers, or 0 if one is ready."""
+    providers = _configured_providers()
+    if not providers:
+        return 0.0
+    now = time.monotonic()
+    waits = [max(0.0, _provider_cooldown[p] - now) for p in providers]
+    return min(waits) if waits else 0.0
 def _configured_providers() -> list[str]:
     order = [item.strip().lower() for item in os.getenv("AI_PROVIDER_ORDER", "groq,gemini").split(",") if item.strip()]
     has_groq = bool(os.getenv("GROQ_API_KEY", "").strip())
@@ -305,7 +316,11 @@ async def _generate_and_validate(prompt: str, system_prompt: str, schema: dict[s
                     break
     logger.error("All configured AI providers failed (%s)", ",".join(errors))
     exc_cls = InvalidBatchOutput if had_invalid_output else GroqTemporarilyUnavailable
-    raise exc_cls("All configured SMS parsing providers are temporarily unavailable. Retry shortly.")
+    cooldown = provider_cooldown_remaining()
+    raise exc_cls(
+        "All configured SMS parsing providers are temporarily unavailable. Retry shortly.",
+        retry_after=cooldown if cooldown > 0 else None,
+    )
 
 
 def _batch_schema() -> dict[str, Any]:
