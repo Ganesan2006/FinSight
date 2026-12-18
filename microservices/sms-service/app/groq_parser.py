@@ -261,9 +261,8 @@ async def _call_gemini(prompt: str, system_prompt: str, schema: dict[str, Any], 
             config=types.GenerateContentConfig(
                 system_instruction=system_prompt,
                 temperature=0,
-                max_output_tokens=output_tokens,
+                max_output_tokens=max(1024, output_tokens),
                 response_mime_type="application/json",
-                response_schema=schema,
             ),
         )
         usage = getattr(response, "usage_metadata", None)
@@ -271,6 +270,8 @@ async def _call_gemini(prompt: str, system_prompt: str, schema: dict[str, Any], 
     except Exception as exc:
         status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
         retry_after = _retry_after_seconds(exc)
+        if status == 429 or "RESOURCE_EXHAUSTED" in str(exc).upper():
+            raise ProviderFailure(f"gemini rate limited ({status or 429})", retry_after) from exc
         raise ProviderFailure(f"gemini request failed ({status or type(exc).__name__})", retry_after) from exc
 
 
@@ -339,19 +340,23 @@ async def _generate_and_validate(prompt: str, system_prompt: str, schema: dict[s
                     logger.warning("AI output validation failed provider=%s attempt=%d error=%s", provider, repair_attempt + 1, type(exc).__name__)
                 except ProviderFailure as exc:
                     errors.append(f"{provider}:unavailable")
+                    reason = str(exc)
                     retry_delay = exc.retry_after
-                    is_throttled = "rate limited" in str(exc)
-                    if repair_attempt < 2 and (retry_delay is None or retry_delay <= 3):
+                    is_throttled = "rate limited" in reason
+                    non_retryable = any(marker in reason for marker in ("(400)", "(401)", "(403)", "(404)", "rejected the request"))
+                    if not non_retryable and repair_attempt < 2 and (retry_delay is None or retry_delay <= 3):
                         delay = retry_delay if retry_delay is not None else 0.5 * (2 ** repair_attempt)
                         delay = min(4.0, delay + random.uniform(0.1, 0.5))
-                        logger.warning("Retrying AI provider provider=%s after %.1fs", provider, delay)
+                        logger.warning("Retrying AI provider provider=%s reason=%s after %.1fs", provider, reason, delay)
                         await asyncio.sleep(delay)
                         continue
-                    if retry_delay is not None:
+                    if non_retryable:
+                        _provider_cooldown[provider] = max(_provider_cooldown[provider], time.monotonic() + 60.0)
+                    elif retry_delay is not None:
                         _provider_cooldown[provider] = max(_provider_cooldown[provider], time.monotonic() + min(120.0, retry_delay))
                     elif is_throttled:
-                        _provider_cooldown[provider] = time.monotonic() + 2 ** (repair_attempt + 1) + random.uniform(0.1, 0.7)
-                    logger.warning("AI provider unavailable provider=%s; considering failover", provider)
+                        _provider_cooldown[provider] = max(_provider_cooldown[provider], time.monotonic() + max(15.0, 2 ** (repair_attempt + 2)) + random.uniform(0.1, 0.7))
+                    logger.warning("AI provider unavailable provider=%s reason=%s; considering failover", provider, reason)
                     break
     logger.error("All configured AI providers failed (%s)", ",".join(errors))
     exc_cls = InvalidBatchOutput if had_invalid_output else GroqTemporarilyUnavailable
