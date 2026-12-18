@@ -127,6 +127,7 @@ def _scan_recoverable_jobs() -> list[dict[str, Any]]:
 
 async def _resume_durable_jobs() -> None:
     """Resume unfinished jobs after a process restart; DB rows are the source of truth."""
+    await asyncio.sleep(5)
     while True:
         try:
             for job in await asyncio.to_thread(_scan_recoverable_jobs):
@@ -153,6 +154,7 @@ def authenticated_user(credentials: HTTPAuthorizationCredentials | None = Depend
         raise HTTPException(status_code=401, detail="Invalid or expired session") from exc
 
 
+@app.get("/")
 @app.get("/health")
 def health() -> dict[str, str]:
     configured = [name for name, key in (("groq", "GROQ_API_KEY"), ("gemini", "GEMINI_API_KEY")) if os.getenv(key, "").strip()]
