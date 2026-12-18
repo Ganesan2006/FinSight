@@ -222,9 +222,9 @@ export async function apiWaitForSmsPreview(
   total: number,
   onProgress?: (processed: number, total: number, backgroundNotificationsAvailable?: boolean) => void,
   signal?: AbortSignal,
-  initialDelayMs = 1500,
+  initialDelayMs = 3000,
 ): Promise<SmsPreview> {
-  const deadline = Date.now() + 30 * 60 * 1000;
+  const deadline = Date.now() + 60 * 60 * 1000;
   let pollDelay = initialDelayMs;
   while (Date.now() < deadline) {
     if (signal?.aborted) throw abortError();
@@ -241,7 +241,7 @@ export async function apiWaitForSmsPreview(
       onProgress?.(0, total);
       continue;
     }
-    pollDelay = 1500;
+    pollDelay = 3000;
     onProgress?.(status.processed, status.total);
     if (status.status === "failed") throw new Error(status.error || "SMS preview failed. Please try again.");
     if (status.status === "completed") {
@@ -249,7 +249,7 @@ export async function apiWaitForSmsPreview(
       return status.result;
     }
   }
-  throw new Error("SMS parsing is still running but taking longer than 30 minutes. The job may have expired; please start a new preview.");
+  throw new Error("SMS parsing is still running but taking longer than 60 minutes. Open the app shortly to view persisted results.");
 }
 export const apiCommitSms = (transactions: SmsCandidate[]) =>
   request<SmsImportSummary>("/api/sms/commit", { method: "POST", body: { transactions } });

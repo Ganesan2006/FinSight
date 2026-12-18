@@ -9,11 +9,11 @@ from fastapi.testclient import TestClient
 
 from app.config import get_groq_model
 from app.groq_parser import GroqTemporarilyUnavailable, InvalidBatchOutput, parse_financial_sms
-from app.main import MAX_LLM_BATCH_ITEMS, _build_token_batches, _format_preview_job_response, _run_preview_job, app, authenticated_user
+from app.main import _format_preview_job_response, _run_preview_job, app, authenticated_user
 from app.prefilter import fast_prefilter
 from app.recurrence_engine import detect_interval_frequency
 from app.schemas import ExtractedFinancialEntity, SmsMessage
-from app.service import compute_legacy_sms_fingerprint, compute_sms_fingerprint, preview_sms_batch
+from app.service import compute_legacy_sms_fingerprint, compute_sms_fingerprint, preview_single_sms
 
 
 class TestPrefilter(unittest.TestCase):
@@ -153,42 +153,24 @@ class TestQueueBatchAndRetry(unittest.TestCase):
         self.assertEqual(done["result"]["retryable"], 1)
         self.assertEqual(len(done["result"]["candidates"]), 1)
 
-    def test_token_batch_caps_items_and_token_budget(self):
-        small = [{"sender": "HDFCBK", "sms_body": "Rs. 50 debited"} for _ in range(10)]
-        batches = _build_token_batches(small)
-        self.assertEqual([len(b) for b in batches], [MAX_LLM_BATCH_ITEMS, 4])
-
-        large = [{"sender": "BANK", "sms_body": "x" * 4500} for _ in range(3)]
-        self.assertEqual([len(b) for b in _build_token_batches(large)], [1, 1, 1])
-
-    def test_batch_bisects_poison_pill_only_on_invalid_output(self):
+    def test_single_sms_handles_invalid_output_and_provider_outage(self):
         from unittest.mock import AsyncMock, MagicMock, patch
 
         db = MagicMock()
-        db.table.return_value.select.return_value.eq.return_value.in_.return_value.execute.return_value.data = []
-        msgs = [
-            SmsMessage(id=f"m{i}", sender="HDFCBK", body=f"Rs. {100 + i} debited" if i != 1 else "POISON", timestamp=1730000000000 + i)
-            for i in range(3)
-        ]
+        db.table.return_value.select.return_value.eq.return_value.in_.return_value.limit.return_value.execute.return_value.data = []
+        msg = SmsMessage(id="m1", sender="HDFCBK", body="Rs. 250 debited at Coffee Day", timestamp=1730000000000)
 
-        async def fake_batch(items):
-            if any(it["sms"] == "POISON" for it in items):
-                raise InvalidBatchOutput("bad json")
-            return [
-                ExtractedFinancialEntity(is_financial=True, domain="NET_BANKING", transaction_type="DEBIT", amount=100.0)
-                for _ in items
-            ]
+        with patch("app.service.parse_financial_sms", AsyncMock(side_effect=InvalidBatchOutput("bad json"))):
+            res = asyncio.run(preview_single_sms(db, "user-1", msg))
+        self.assertEqual(res["status"], "retryable")
+        self.assertEqual(res["error_code"], "invalid_output")
+        self.assertTrue(res["used_llm"])
 
-        with patch("app.service.parse_financial_sms_batch", side_effect=fake_batch):
-            results = asyncio.run(preview_sms_batch(db, "user-1", msgs))
-        self.assertEqual([r["status"] for r in results], ["candidate", "retryable", "candidate"])
-        self.assertEqual(db.table.call_count, 1)
-
-        outage = AsyncMock(side_effect=GroqTemporarilyUnavailable("429"))
-        with patch("app.service.parse_financial_sms_batch", outage):
-            outage_results = asyncio.run(preview_sms_batch(db, "user-2", msgs))
-        self.assertEqual([r["status"] for r in outage_results], ["retryable", "retryable", "retryable"])
-        self.assertEqual(outage.call_count, 1)
+        with patch("app.service.parse_financial_sms", AsyncMock(side_effect=GroqTemporarilyUnavailable("429", retry_after=12.0))):
+            outage = asyncio.run(preview_single_sms(db, "user-2", msg))
+        self.assertEqual(outage["status"], "retryable")
+        self.assertEqual(outage["error_code"], "provider_unavailable")
+        self.assertEqual(outage["retry_after"], 12.0)
 
     def test_fingerprint_is_device_independent_and_catches_legacy_rows(self):
         from unittest.mock import MagicMock, patch
@@ -199,12 +181,13 @@ class TestQueueBatchAndRetry(unittest.TestCase):
 
         legacy_digest = compute_legacy_sms_fingerprint("u1", a)
         db = MagicMock()
-        db.table.return_value.select.return_value.eq.return_value.in_.return_value.execute.return_value.data = [
+        db.table.return_value.select.return_value.eq.return_value.in_.return_value.limit.return_value.execute.return_value.data = [
             {"sms_fingerprint": legacy_digest}
         ]
-        with patch("app.service.parse_financial_sms_batch") as llm:
-            res = asyncio.run(preview_sms_batch(db, "u1", [a]))
-        self.assertEqual(res[0]["status"], "duplicate")
+        with patch("app.service.parse_financial_sms") as llm:
+            res = asyncio.run(preview_single_sms(db, "u1", a))
+        self.assertEqual(res["status"], "duplicate")
+        self.assertFalse(res["used_llm"])
         llm.assert_not_called()
 
     @staticmethod
@@ -310,9 +293,25 @@ class TestQueueBatchAndRetry(unittest.TestCase):
 
         return _FakeDb()
 
-    def test_sequential_batch_of_12_waits_for_rate_limit_before_next_batch(self):
+    @staticmethod
+    def _advancing_sleep(state, sleep_calls):
+        from datetime import timedelta
+        import app.main as main_mod
+
+        async def _sleep(seconds):
+            sleep_calls.append(seconds)
+            past_iso = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+            for row in state["sms_processing_items"]:
+                if row.get("status") == "retryable":
+                    row["next_attempt_at"] = past_iso
+            main_mod._next_llm_allowed_at = 0.0
+
+        return _sleep
+
+    def test_individual_queue_sends_one_sms_every_30s_and_retries_before_next(self):
         from datetime import timedelta
         from unittest.mock import AsyncMock, patch
+        import app.main as main_mod
 
         base_ts = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
         state = {
@@ -321,7 +320,7 @@ class TestQueueBatchAndRetry(unittest.TestCase):
                 "user_id": "user-1",
                 "status": "queued",
                 "ignored_messages": 0,
-                "total_messages": 14,
+                "total_messages": 3,
             }],
             "sms_processing_items": [
                 {
@@ -338,38 +337,47 @@ class TestQueueBatchAndRetry(unittest.TestCase):
                     "attempt_count": 0,
                     "created_at": (base_ts + timedelta(seconds=i)).isoformat(),
                 }
-                for i in range(14)
+                for i in range(3)
             ],
             "transactions": [],
         }
         fake_db = self._make_fake_db(state)
-        call_sequence: list[list[str]] = []
-        failed_once = False
+        call_sequence: list[str] = []
+        failed_m0_once = False
 
-        async def fake_preview_batch(_db, _uid, messages):
-            nonlocal failed_once
-            ids = [m.id for m in messages]
-            call_sequence.append(ids)
-            if not failed_once and ids[0] == "m0":
-                failed_once = True
-                return [{"status": "retryable", "error": "rate_limit", "retry_after": 1.0} for _ in messages]
-            return [{"status": "candidate", "candidate": {"fingerprint": f"{int(m.id[1:]):064x}", "amount": 100.0}} for m in messages]
+        async def fake_preview_single(_db, _uid, message, before_llm=None):
+            nonlocal failed_m0_once
+            if before_llm is not None:
+                await before_llm()
+            call_sequence.append(message.id)
+            if message.id == "m0" and not failed_m0_once:
+                failed_m0_once = True
+                return {"status": "retryable", "error": "rate_limit", "error_code": "provider_unavailable", "retry_after": 30.0, "used_llm": True}
+            return {
+                "status": "candidate",
+                "used_llm": True,
+                "candidate": {"fingerprint": f"{int(message.id[1:]):064x}", "amount": 100.0},
+            }
 
-        sleep_mock = AsyncMock()
+        sleep_calls: list[float] = []
+        main_mod._next_llm_allowed_at = 0.0
         with (
             patch("app.main.supabase", return_value=fake_db),
             patch("app.service.supabase", return_value=fake_db),
-            patch("app.main.preview_sms_batch", side_effect=fake_preview_batch),
-            patch("app.main.asyncio.sleep", sleep_mock),
+            patch("app.main.preview_single_sms", side_effect=fake_preview_single),
+            patch("app.main.SMS_QUEUE_INTERVAL_SECONDS", 30.0),
+            patch("app.main.asyncio.sleep", side_effect=self._advancing_sleep(state, sleep_calls)),
         ):
             asyncio.run(_run_preview_job("job-1", "user-1"))
+        main_mod._next_llm_allowed_at = 0.0
 
-        first_batch_2_idx = next(i for i, batch in enumerate(call_sequence) if any(int(mid[1:]) >= 12 for mid in batch))
-        seen_before_batch_2 = {mid for batch in call_sequence[:first_batch_2_idx] for mid in batch}
-        self.assertEqual(seen_before_batch_2, {f"m{i}" for i in range(12)})
-        self.assertTrue(any(call.args[0] >= 1.0 for call in sleep_mock.await_args_list))
+        # m0 retried and succeeded before moving to m1, then m2
+        self.assertEqual(call_sequence, ["m0", "m0", "m1", "m2"])
+        # 3 inter-SMS waits (retry m0->m0, m0->m1, m1->m2) >= 29s each; no trailing sleep after m2
+        self.assertEqual(len(sleep_calls), 3)
+        self.assertTrue(all(sec >= 29.0 for sec in sleep_calls))
         self.assertEqual(state["sms_processing_jobs"][0]["status"], "review_ready")
-        self.assertEqual(state["sms_processing_jobs"][0]["processed_messages"], 14)
+        self.assertEqual(state["sms_processing_jobs"][0]["processed_messages"], 3)
 
     def test_latest_preview_and_dismiss_endpoints(self):
         from unittest.mock import patch
@@ -431,9 +439,10 @@ class TestQueueBatchAndRetry(unittest.TestCase):
         finally:
             app.dependency_overrides.clear()
 
-    def test_partial_batch_preserves_review_ready_waits_cooldown_and_recovers_orphaned_processing(self):
+    def test_recovers_orphaned_processing_and_skips_sleep_for_local_duplicates(self):
         from datetime import timedelta
-        from unittest.mock import AsyncMock, patch
+        from unittest.mock import patch
+        import app.main as main_mod
 
         base_ts = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
         stale_locked = (datetime.now(timezone.utc) - timedelta(seconds=300)).isoformat()
@@ -443,11 +452,10 @@ class TestQueueBatchAndRetry(unittest.TestCase):
                 "user_id": "user-1",
                 "status": "partial",
                 "ignored_messages": 0,
-                "total_messages": 9,
+                "total_messages": 3,
                 "updated_at": stale_locked,
             }],
             "sms_processing_items": [
-                # Orphaned processing row left by a crashed worker — must be reclaimed BEFORE queued items
                 {
                     "id": "item-orphan",
                     "job_id": "job-sync",
@@ -463,60 +471,68 @@ class TestQueueBatchAndRetry(unittest.TestCase):
                     "attempt_count": 1,
                     "created_at": base_ts.isoformat(),
                 },
-                *[
-                    {
-                        "id": f"item-{i}",
-                        "job_id": "job-sync",
-                        "user_id": "user-1",
-                        "source_message_id": f"m{i}",
-                        "fingerprint": f"{i:064x}",
-                        "sender": "HDFCBK",
-                        "sms_body": f"Rs. {100 + i} debited",
-                        "message_timestamp": (base_ts + timedelta(seconds=i)).isoformat(),
-                        "timezone_offset_minutes": 0,
-                        "status": "queued",
-                        "attempt_count": 0,
-                        "created_at": (base_ts + timedelta(seconds=i)).isoformat(),
-                    }
-                    for i in range(1, 9)
-                ],
+                {
+                    "id": "item-dup",
+                    "job_id": "job-sync",
+                    "user_id": "user-1",
+                    "source_message_id": "m1",
+                    "fingerprint": f"{99:064x}",
+                    "sender": "HDFCBK",
+                    "sms_body": "Rs. 99 debited",
+                    "message_timestamp": (base_ts + timedelta(seconds=1)).isoformat(),
+                    "timezone_offset_minutes": 0,
+                    "status": "queued",
+                    "attempt_count": 0,
+                    "created_at": (base_ts + timedelta(seconds=1)).isoformat(),
+                },
+                {
+                    "id": "item-2",
+                    "job_id": "job-sync",
+                    "user_id": "user-1",
+                    "source_message_id": "m2",
+                    "fingerprint": f"{2:064x}",
+                    "sender": "HDFCBK",
+                    "sms_body": "Rs. 102 debited",
+                    "message_timestamp": (base_ts + timedelta(seconds=2)).isoformat(),
+                    "timezone_offset_minutes": 0,
+                    "status": "queued",
+                    "attempt_count": 0,
+                    "created_at": (base_ts + timedelta(seconds=2)).isoformat(),
+                },
             ],
-            "transactions": [],
+            "transactions": [{"user_id": "user-1", "sms_fingerprint": f"{99:064x}"}],
         }
         fake_db = self._make_fake_db(state)
-        calls: list[list[str]] = []
-        cooldown = [0.0]
+        calls: list[str] = []
+        sleep_calls: list[float] = []
 
-        async def fake_preview_batch(_db, _uid, messages):
-            ids = [m.id for m in messages]
-            calls.append(ids)
-            if len(calls) == 1:
-                # First token batch (m0..m5) succeeds, AND simulates provider rate-limit cooldown for next call
-                cooldown[0] = 2.0
-                return [{"status": "candidate", "candidate": {"fingerprint": f"{int(m.id[1:]):064x}", "amount": 100.0}} for m in messages]
-            # m6..m8 must NEVER re-include m0..m5, and cooldown should have been awaited cleanly
-            return [{"status": "candidate", "candidate": {"fingerprint": f"{int(m.id[1:]):064x}", "amount": 100.0}} for m in messages]
+        async def fake_preview_single(_db, _uid, message, before_llm=None):
+            if before_llm is not None:
+                await before_llm()
+            calls.append(message.id)
+            return {
+                "status": "candidate",
+                "used_llm": True,
+                "candidate": {"fingerprint": f"{int(message.id[1:]):064x}", "amount": 100.0},
+            }
 
-        async def fake_sleep(seconds):
-            if seconds >= 2.0:
-                cooldown[0] = 0.0
-
-        sleep_mock = AsyncMock(side_effect=fake_sleep)
+        main_mod._next_llm_allowed_at = 0.0
         with (
             patch("app.main.supabase", return_value=fake_db),
             patch("app.service.supabase", return_value=fake_db),
-            patch("app.main.preview_sms_batch", side_effect=fake_preview_batch),
-            patch("app.main.provider_cooldown_remaining", side_effect=lambda: cooldown[0]),
-            patch("app.main.asyncio.sleep", sleep_mock),
+            patch("app.main.preview_single_sms", side_effect=fake_preview_single),
+            patch("app.main.SMS_QUEUE_INTERVAL_SECONDS", 30.0),
+            patch("app.main.asyncio.sleep", side_effect=self._advancing_sleep(state, sleep_calls)),
         ):
             asyncio.run(_run_preview_job("job-sync", "user-1"))
+        main_mod._next_llm_allowed_at = 0.0
 
-        # Every SMS processed once, m0 recovered first, no duplicate LLM calls on m0..m5
-        flat_seen = [mid for batch in calls for mid in batch]
-        self.assertEqual(flat_seen, [f"m{i}" for i in range(9)])
-        self.assertTrue(any(call.args[0] >= 2.0 for call in sleep_mock.await_args_list))
+        # m1 skipped locally without LLM call; m0 reclaimed first, then m2
+        self.assertEqual(calls, ["m0", "m2"])
+        self.assertEqual(state["sms_processing_items"][1]["status"], "duplicate")
         self.assertEqual(state["sms_processing_jobs"][0]["status"], "review_ready")
-        self.assertTrue(all(it["status"] == "review_ready" for it in state["sms_processing_items"]))
+        self.assertEqual(len(sleep_calls), 1)
+        self.assertGreaterEqual(sleep_calls[0], 29.0)
 
     def test_scan_recoverable_jobs_recovers_stale_processing_and_skips_fresh_running(self):
         from datetime import timedelta
@@ -581,12 +597,13 @@ class TestQueueBatchAndRetry(unittest.TestCase):
             "transactions": [],
         }
         fake_db = self._make_fake_db(state)
-        preview_mock = AsyncMock(return_value=[{"status": "retryable", "error": "bad", "error_code": "invalid_output"}])
+        preview_mock = AsyncMock(return_value={"status": "retryable", "error": "bad", "error_code": "invalid_output", "used_llm": True})
+        sleep_calls: list[float] = []
         with (
             patch("app.main.supabase", return_value=fake_db),
             patch("app.service.supabase", return_value=fake_db),
-            patch("app.main.preview_sms_batch", preview_mock),
-            patch("app.main.asyncio.sleep", AsyncMock()),
+            patch("app.main.preview_single_sms", preview_mock),
+            patch("app.main.asyncio.sleep", side_effect=self._advancing_sleep(state, sleep_calls)),
         ):
             asyncio.run(_run_preview_job("job-inv", "u1"))
         self.assertEqual(preview_mock.await_count, 2)

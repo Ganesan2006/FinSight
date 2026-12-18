@@ -362,51 +362,6 @@ async def _generate_and_validate(prompt: str, system_prompt: str, schema: dict[s
     )
 
 
-def _batch_schema() -> dict[str, Any]:
-    entity_schema = ExtractedFinancialEntity.model_json_schema()
-    return {
-        "type": "object",
-        "properties": {"results": {"type": "array", "items": {
-            "type": "object",
-            "properties": {"index": {"type": "integer"}, **entity_schema.get("properties", {})},
-            "required": ["index", *entity_schema.get("required", [])],
-            "additionalProperties": False,
-        }}},
-        "required": ["results"],
-        "additionalProperties": False,
-    }
-
-
-async def parse_financial_sms_batch(messages: list[dict[str, str]]) -> list[ExtractedFinancialEntity]:
-    """Parse a token-bounded group, validating every item before returning any results."""
-    batch_system = SYSTEM_PROMPT + "\nReturn one object with a `results` array, one item per input, each with its zero-based `index` and all schema fields."
-    user_prompt = json.dumps({"messages": messages}, ensure_ascii=False, separators=(",", ":"))
-    output_tokens = min(2048, max(512, 180 * len(messages)))
-    def validate_batch(data: Any) -> list[ExtractedFinancialEntity]:
-        rows = data.get("results") if isinstance(data, dict) else None
-        if not isinstance(rows, list) or len(rows) != len(messages):
-            raise InvalidModelOutput("incomplete batch")
-        by_index = {row["index"]: row for row in rows if isinstance(row, dict) and isinstance(row.get("index"), int)}
-        if set(by_index) != set(range(len(messages))):
-            raise InvalidModelOutput("invalid batch indexes")
-        entities = []
-        for index in range(len(messages)):
-            row = dict(by_index[index])
-            row.pop("index", None)
-            entities.append(_validate_entity(row))
-        return entities
-
-    entities, provider = await _generate_and_validate(
-        user_prompt, batch_system, _batch_schema(), output_tokens, len(messages), validate_batch
-    )
-    try:
-        logger.info("AI parse completed provider=%s batch_size=%d", provider, len(entities))
-        return entities
-    except Exception as exc:
-        logger.warning("AI batch formatting failed (%s)", type(exc).__name__)
-        raise GroqTemporarilyUnavailable("The SMS parser returned an invalid batch. Retry these messages shortly.") from exc
-
-
 async def parse_financial_sms(
     sms_body: str,
     sender: str = "",
@@ -427,4 +382,4 @@ async def parse_financial_sms(
         raise
     except (ValidationError, InvalidModelOutput, ValueError, TypeError) as exc:
         logger.warning("AI output failed strict local schema validation (%s)", type(exc).__name__)
-        raise GroqTemporarilyUnavailable("The SMS parser could not produce valid structured output. Retry shortly.") from exc
+        raise InvalidBatchOutput("The SMS parser could not produce valid structured output. Retry shortly.") from exc
