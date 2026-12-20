@@ -41,12 +41,12 @@ export function BillTab({ E, ctx }: ScreenProps) {
       <Header ctx={ctx} title="Bills, handled" sub="Stay ahead of what's coming." />
       <LinearGradient colors={ctx.T.billGrad} style={ctx.s.billHero}>
         <View style={{ flex: 1 }}>
-          <Text style={ctx.s.meta}>{`Due this week · ${E.currency}`}</Text>
+          <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>{`Due this week · ${E.currency}`}</Text>
           <Text style={ctx.s.big}>{ctx.money(E.dueThisWeek)}</Text>
-          <Text style={ctx.s.meta}>{E.overdueBills.length ? `${E.overdueBills.length} overdue · ` : ""}${sorted.filter((b) => b.status.toLowerCase() !== "paid").length} scheduled payments</Text>
-          {E.dueThisWeekByCurrency.filter((item) => item.currency !== E.currency).map((item) => <Text key={item.currency} style={[ctx.s.meta, { marginTop: 3 }]}>{item.currency}: {ctx.money(item.amount, item.currency)} · {item.count} due</Text>)}
+          <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>{E.overdueBills.length ? `${E.overdueBills.length} overdue · ` : ""}${sorted.filter((b) => b.status.toLowerCase() !== "paid").length} scheduled payments</Text>
+          {E.dueThisWeekByCurrency.filter((item) => item.currency !== E.currency).map((item) => <Text key={item.currency} style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 3 }]}>{item.currency}: {ctx.money(item.amount, item.currency)} · {item.count} due</Text>)}
         </View>
-        <CreditCard size={25} color={ctx.T.gold} />
+        <CreditCard size={28} color={ctx.T.whiteInk} />
       </LinearGradient>
 
       <Section ctx={ctx} title="Upcoming payments" right="Add bill" onPress={() => E.setSubpage("Add bill")} />
@@ -55,7 +55,7 @@ export function BillTab({ E, ctx }: ScreenProps) {
           const st = billStatus(b, ctx.iso());
           return (
             <View key={b.id} style={ctx.s.row}>
-              <View style={ctx.s.rowIcon}><CreditCard size={15} color={ctx.T[st.color]} /></View>
+              <View style={ctx.s.rowIcon}><CreditCard size={15} color={ctx.T.link} /></View>
               <Pressable style={{ flex: 1 }} onPress={() => { E.setSelected(b); E.setSubpage("Bill detail"); }}>
                 <Text style={ctx.s.title}>{b.name}</Text>
                 <Text style={ctx.s.meta}>{b.frequency.charAt(0).toUpperCase() + b.frequency.slice(1)} · {ctx.fmtDate(b.date)}</Text>
@@ -63,9 +63,9 @@ export function BillTab({ E, ctx }: ScreenProps) {
               <View style={{ alignItems: "flex-end", gap: 6 }}>
                 <Text style={ctx.s.value}>{ctx.money(b.amount, b.currency)}</Text>
                 {st.label === "Paid"
-                  ? <Badge ctx={ctx} label="Paid" color={ctx.T.mint} />
+                  ? <Badge ctx={ctx} label="Paid" solid />
                   : <Pressable style={ctx.s.pay} onPress={() => confirmBillPayment(E, b, b.amount)}>
-                      <Check size={12} color={ctx.T.mint} /><Text style={{ color: ctx.T.mint, fontSize: 9, fontWeight: "700" }}>Mark paid</Text>
+                      <Check size={12} color={ctx.T.whiteInk} /><Text style={{ color: ctx.T.whiteInk, fontSize: 10, fontWeight: "700" }}>Mark paid</Text>
                     </Pressable>}
               </View>
             </View>
@@ -151,12 +151,12 @@ export function BillDetailScreen({ E, ctx }: ScreenProps) {
             `This will mark ${ctx.fmtDate(b.date)} as skipped and move the recurring bill to its next date. No account balance or spending record will change.`,
             [{ text: "Keep it", style: "cancel" }, { text: "Skip occurrence", onPress: () => E.skipBillOccurrence(b) }],
           )}>
-            <Text style={{ color: ctx.T.gold, fontSize: 11, fontWeight: "700" }}>Skip this occurrence</Text>
+            <Text style={{ color: ctx.T.link, fontSize: 11, fontWeight: "700" }}>Skip this occurrence</Text>
           </Pressable>
         </View>}
         <Pressable style={ctx.s.deleteButton} onPress={() => E.deleteBill(b.id)}>
           <View style={{ flexDirection: "row", gap: 5, alignItems: "center" }}>
-            <Trash2 size={13} color={ctx.T.coral} /><Text style={{ color: ctx.T.coral, fontSize: 11, fontWeight: "700" }}>Delete bill</Text>
+            <Trash2 size={13} color={ctx.T.text} /><Text style={{ color: ctx.T.text, fontSize: 11, fontWeight: "700" }}>Delete bill</Text>
           </View>
         </Pressable>
       </Glass>
@@ -164,7 +164,7 @@ export function BillDetailScreen({ E, ctx }: ScreenProps) {
       <Section ctx={ctx} title="Payment history" right={`${history.length} payments`} />
       <Glass ctx={ctx} style={ctx.s.card}>
         {history.length ? history.map((p) => (
-          <Row key={p.id} ctx={ctx} title={b.name} sub={"Paid on " + ctx.fmtDate(p.date)} amount={"−" + ctx.money(p.amount, b.currency)} color={ctx.T.mint} icon={Check} />
+          <Row key={p.id} ctx={ctx} title={b.name} sub={"Paid on " + ctx.fmtDate(p.date)} amount={"−" + ctx.money(p.amount, b.currency)} color={ctx.T.link} icon={Check} />
         )) : <EmptyState ctx={ctx} text="No payments recorded for this bill yet." />}
       </Glass>
 

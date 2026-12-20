@@ -66,14 +66,14 @@ export function SpendTab({ E, ctx }: ScreenProps) {
           onPress={() => E.openQuickAdd("")}
           style={{ flexDirection: "row", alignItems: "center", gap: 10 }}
         >
-          <View style={[ctx.s.rowIcon, { width: 30, height: 30, borderRadius: 10, backgroundColor: ctx.T.mint + "20" }]}>
-            <Sparkles size={14} color={ctx.T.mint} />
+          <View style={[ctx.s.rowIcon, { width: 32, height: 32, borderRadius: 11 }]}>
+            <Sparkles size={14} color={ctx.T.link} />
           </View>
           <View style={{ flex: 1 }}>
             <Text style={ctx.s.title}>Catch a financial thought…</Text>
             <Text style={ctx.s.meta}>Type &ldquo;Coffee 180&rdquo; or &ldquo;Maya owes me 1500&rdquo;</Text>
           </View>
-          {Platform.OS === "web" && <Badge ctx={ctx} label="Alt+N" color={ctx.T.violet} />}
+          {Platform.OS === "web" && <Badge ctx={ctx} label="Alt+N" color={ctx.T.text} />}
         </Pressable>
         {!!frequentThoughts.length && (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 9 }}>
@@ -83,15 +83,15 @@ export function SpendTab({ E, ctx }: ScreenProps) {
                 accessibilityRole="button"
                 onPress={() => E.openQuickAdd(`${chip.name} ${chip.amount}`)}
                 style={{
-                  paddingHorizontal: 9,
+                  paddingHorizontal: 10,
                   paddingVertical: 5,
-                  borderRadius: 9,
+                  borderRadius: 999,
                   borderWidth: 1,
                   borderColor: ctx.T.edge,
-                  backgroundColor: ctx.T.glassTint,
+                  backgroundColor: ctx.T.glassEmerald,
                 }}
               >
-                <Text style={{ color: ctx.T.mint, fontSize: 10, fontWeight: "600" }}>+ {chip.label}</Text>
+                <Text style={{ color: ctx.T.link, fontSize: 10, fontWeight: "600" }}>+ {chip.label}</Text>
               </Pressable>
             ))}
           </View>
@@ -99,14 +99,14 @@ export function SpendTab({ E, ctx }: ScreenProps) {
       </Glass>
       <LinearGradient colors={ctx.T.heroGrad} style={ctx.s.hero}>
         <View style={ctx.s.herotop}>
-        <Text style={ctx.s.meta}>Available balance by currency</Text>
-          <View style={ctx.s.secure}><ShieldCheck size={13} color={ctx.T.mint} /><Text style={ctx.s.secureText}>PRIVATE</Text></View>
+          <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>Available balance by currency</Text>
+          <View style={ctx.s.secure}><ShieldCheck size={13} color={ctx.T.whiteInk} /><Text style={ctx.s.secureText}>PRIVATE</Text></View>
         </View>
         {Object.entries(E.balanceByCurrency).length ? Object.entries(E.balanceByCurrency).map(([code, value]: [string, number]) => <Text key={code} style={ctx.s.big}>{ctx.money(value, code)}</Text>) : <Text style={ctx.s.big}>{ctx.money(0, E.currency)}</Text>}
-        <Text style={ctx.s.meta}>● Across {E.accounts.length} account{E.accounts.length === 1 ? "" : "s"} · updated today</Text>
+        <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>● Across {E.accounts.length} account{E.accounts.length === 1 ? "" : "s"} · updated today</Text>
         {E.convertedBalanceTotal !== null
-          ? <Text style={[ctx.s.meta, { marginTop: 4 }]}>Combined estimate: {ctx.money(E.convertedBalanceTotal, E.currency)} using saved rates</Text>
-          : !!E.missingBalanceCurrencies.length && <Text style={[ctx.s.meta, { marginTop: 4 }]}>Add rates for {E.missingBalanceCurrencies.join(", ")} to see one converted total</Text>}
+          ? <Text style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 4 }]}>Combined estimate: {ctx.money(E.convertedBalanceTotal, E.currency)} using saved rates</Text>
+          : !!E.missingBalanceCurrencies.length && <Text style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 4 }]}>Add rates for {E.missingBalanceCurrencies.join(", ")} to see one converted total</Text>}
       </LinearGradient>
 
       <Pressable
@@ -117,9 +117,9 @@ export function SpendTab({ E, ctx }: ScreenProps) {
         <Glass ctx={ctx} style={{ ...ctx.s.card, padding: 17, marginBottom: 10 }}>
           <View style={[ctx.s.herotop, { alignItems: "center" }]}>
             <Text style={[ctx.s.meta, { fontSize: 11 }]}>{`TOTAL SPENT · ${monthName.toUpperCase()} · ${E.currency}`}</Text>
-            <ArrowUpRight size={18} color={ctx.T.coral} />
+            <ArrowUpRight size={18} color={ctx.T.text} />
           </View>
-          <Text adjustsFontSizeToFit numberOfLines={1} style={{ color: ctx.T.text, fontSize: 32, fontWeight: "800", marginTop: 7 }}>
+          <Text adjustsFontSizeToFit numberOfLines={1} style={{ color: ctx.T.text, fontSize: 32, fontWeight: "800", marginTop: 7, fontVariant: ["tabular-nums"] }}>
             {ctx.money(E.spent, E.currency)}
           </Text>
           <Text style={[ctx.s.meta, { marginTop: 5 }]}>{accountBreakdownOpen ? "Tap to close account breakdown" : "Tap to view spending by currency and account"}</Text>
@@ -131,12 +131,12 @@ export function SpendTab({ E, ctx }: ScreenProps) {
 
       <View style={ctx.s.stats}>
         <Glass ctx={ctx} style={ctx.s.stat}>
-          <View style={[ctx.s.statIcon, { backgroundColor: ctx.T.mint + "20" }]}><ArrowDownLeft size={15} color={ctx.T.mint} /></View>
+          <View style={ctx.s.statIcon}><ArrowDownLeft size={15} color={ctx.T.whiteInk} /></View>
           <Text style={ctx.s.meta}>{`Monthly Income · ${E.currency}`}</Text>
           <Text style={ctx.s.statValue}>{ctx.money(E.income, E.currency)}</Text>
         </Glass>
         <Glass ctx={ctx} style={ctx.s.stat}>
-          <View style={[ctx.s.statIcon, { backgroundColor: ctx.T.violet + "20" }]}><Wallet size={15} color={ctx.T.violet} /></View>
+          <View style={ctx.s.statIcon}><Wallet size={15} color={ctx.T.whiteInk} /></View>
           <Text style={ctx.s.meta}>{`Net · ${E.currency}`}</Text>
           <Text style={ctx.s.statValue}>{ctx.money(E.income - E.spent, E.currency)}</Text>
         </Glass>
@@ -156,7 +156,7 @@ export function SpendTab({ E, ctx }: ScreenProps) {
                 onPress={() => { setExpandedCurrency((current) => current === code ? null : code); setExpandedAccountId(null); }}
                 style={[ctx.s.row, { paddingHorizontal: 2 }]}
               >
-                <ChevronRight size={16} color={ctx.T.mint} style={{ transform: [{ rotate: currencyOpen ? "90deg" : "0deg" }] }} />
+                <ChevronRight size={16} color={ctx.T.link} style={{ transform: [{ rotate: currencyOpen ? "90deg" : "0deg" }] }} />
                 <View style={{ flex: 1 }}>
                   <Text style={ctx.s.title}>{`${code} total`}</Text>
                   <Text style={ctx.s.meta}>{`${currencyAccounts.length} account${currencyAccounts.length === 1 ? "" : "s"}`}</Text>
@@ -174,7 +174,7 @@ export function SpendTab({ E, ctx }: ScreenProps) {
                       onPress={() => setExpandedAccountId((id) => id === account.accountId ? null : account.accountId)}
                       style={[ctx.s.row, { paddingHorizontal: 2 }]}
                     >
-                      <ChevronRight size={14} color={ctx.T.blue} style={{ transform: [{ rotate: accountOpen ? "90deg" : "0deg" }] }} />
+                      <ChevronRight size={14} color={ctx.T.link} style={{ transform: [{ rotate: accountOpen ? "90deg" : "0deg" }] }} />
                       <View style={{ flex: 1 }}>
                         <Text style={ctx.s.title}>{account.name}</Text>
                         <Text style={ctx.s.meta}>{`${cap(account.type)}${account.accountMask ? ` · ••${account.accountMask}` : ""} · ${account.count} transaction${account.count === 1 ? "" : "s"}`}</Text>
@@ -199,7 +199,7 @@ export function SpendTab({ E, ctx }: ScreenProps) {
         {E.catTotals.length ? E.catTotals.slice(0, 5).map(([n, v], i) => (
           <View key={n} style={ctx.s.cat}>
             <View style={ctx.s.herotop}><Text style={ctx.s.title}>{n}</Text><Text style={ctx.s.value}>{ctx.money(v)}</Text></View>
-            <Bar ctx={ctx} value={E.categoryCurrencySpent ? (v / E.categoryCurrencySpent) * 100 : 0} color={[ctx.T.violet, ctx.T.mint, ctx.T.gold, ctx.T.blue, ctx.T.pink][i]} />
+            <Bar ctx={ctx} value={E.categoryCurrencySpent ? (v / E.categoryCurrencySpent) * 100 : 0} color={i % 2 === 0 ? ctx.T.emerald : ctx.T.text} />
             <Text style={ctx.s.meta}>{Math.round(E.categoryCurrencySpent ? (v / E.categoryCurrencySpent) * 100 : 0)}% of {E.currency} spending</Text>
           </View>
         )) : <EmptyState ctx={ctx} text="No spending recorded this month yet." />}
@@ -213,7 +213,7 @@ export function SpendTab({ E, ctx }: ScreenProps) {
 
       <Section ctx={ctx} title="Accounts" right="Manage" onPress={() => E.setSubpage("Accounts")} />
       <Glass ctx={ctx} style={ctx.s.card}>
-        {E.accounts.map((a) => <Row key={a.id} ctx={ctx} title={a.name} sub={`${cap(a.type)} account · ${a.currency}${a.accountMask ? ` · ••${a.accountMask}` : ""}`} amount={ctx.money(a.balance, a.currency)} color={a.balance < 0 ? ctx.T.coral : ctx.T.text} icon={Landmark} onPress={() => E.setSubpage("Accounts")} />)}
+        {E.accounts.map((a) => <Row key={a.id} ctx={ctx} title={a.name} sub={`${cap(a.type)} account · ${a.currency}${a.accountMask ? ` · ••${a.accountMask}` : ""}`} amount={ctx.money(a.balance, a.currency)} color={a.balance < 0 ? ctx.T.text : ctx.T.link} icon={Landmark} onPress={() => E.setSubpage("Accounts")} />)}
       </Glass>
       <Text style={ctx.s.help}>When you record a bill payment, choose whether to add it to spending and budgets as an expense.</Text>
     </>
@@ -232,7 +232,7 @@ export function TxRow({ ctx, E, t }: { ctx: ScreenProps["ctx"]; E: ScreenProps["
       title={t.title}
       sub={`${t.category} · ${accountLabel} · ${sourceLabel} · ${ctx.fmtDate(t.date)}`}
       amount={(t.kind === "income" ? "+" : t.kind === "transfer" ? "↔ " : "−") + ctx.money(t.amount, t.currency)}
-      color={t.kind === "income" ? ctx.T.mint : t.kind === "transfer" ? ctx.T.blue : ctx.T.text}
+      color={t.kind === "income" ? ctx.T.link : ctx.T.text}
       icon={t.kind === "income" ? ArrowDownLeft : t.kind === "transfer" ? ArrowLeftRight : ArrowUpRight}
       onPress={() => { E.setSelected(t); E.setSubpage("Transaction detail"); }}
     />
@@ -355,7 +355,7 @@ export function TransactionsScreen({ E, ctx }: ScreenProps) {
           </Glass>
         </View>
       ))}
-      {hasMore && <Pressable accessibilityRole="button" style={[ctx.s.ghostBtn, { alignSelf: "center", marginTop: 10 }]} disabled={loading} onPress={() => { void loadPage(page + 1); }}><Text style={{ color: ctx.T.mint, fontSize: 11, fontWeight: "700" }}>{loading ? "Loading…" : `Load more · ${Math.max(0, total - list.length)} remaining`}</Text></Pressable>}
+      {hasMore && <Pressable accessibilityRole="button" style={[ctx.s.ghostBtn, { alignSelf: "center", marginTop: 10 }]} disabled={loading} onPress={() => { void loadPage(page + 1); }}><Text style={{ color: ctx.T.link, fontSize: 11, fontWeight: "700" }}>{loading ? "Loading…" : `Load more · ${Math.max(0, total - list.length)} remaining`}</Text></Pressable>}
       {loading && !list.length && <Text style={ctx.s.help}>Loading transactions…</Text>}
       {!groups.length && <EmptyState ctx={ctx} text="Nothing matches your search." />}
     </>
@@ -417,7 +417,7 @@ export function TransactionDetailScreen({ E, ctx }: ScreenProps) {
             <Pencil size={14} color={ctx.T.primaryBtnText} /><Text style={ctx.s.saveText}>Edit</Text>
           </Pressable>
           <Pressable style={[ctx.s.deleteButton, { flex: 1, marginTop: 0, flexDirection: "row", justifyContent: "center", gap: 5, alignItems: "center" }]} onPress={() => E.deleteTx(t.id)}>
-            <Trash2 size={14} color={ctx.T.coral} /><Text style={{ color: ctx.T.coral, fontSize: 11, fontWeight: "700" }}>Delete</Text>
+            <Trash2 size={14} color={ctx.T.text} /><Text style={{ color: ctx.T.text, fontSize: 11, fontWeight: "700" }}>Delete</Text>
           </Pressable>
         </View>
       </Glass>
@@ -542,9 +542,9 @@ export function AccountsScreen({ E, ctx }: ScreenProps) {
           sub={`${cap(account.type)} · ${account.institutionName || "manual account"} · ${account.currency}${account.accountMask ? ` · ••${account.accountMask}` : ""}`}
           amount={ctx.money(account.balance, account.currency)} icon={Wallet}
           right={<View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Reconcile ${account.name} balance`} style={[ctx.s.pay, { paddingHorizontal: 8 }]} disabled={accountBusy} onPress={() => { setReconcilingAccountId((id) => id === account.id ? null : account.id); setActualBalance(String(account.balance)); setReconciliationNote(""); }}><Text style={{ color: ctx.T.blue, fontSize: 9, fontWeight: "700" }}>Reconcile</Text></Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${account.name}`} style={ctx.s.pay} disabled={accountBusy} onPress={() => startEditingAccount(account)}><Pencil size={14} color={ctx.T.mint} /></Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${account.name}`} style={ctx.s.pay} disabled={accountBusy} onPress={() => confirmDeleteAccount(account)}><Trash2 size={14} color={ctx.T.coral} /></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Reconcile ${account.name} balance`} style={[ctx.s.pay, { paddingHorizontal: 10 }]} disabled={accountBusy} onPress={() => { setReconcilingAccountId((id) => id === account.id ? null : account.id); setActualBalance(String(account.balance)); setReconciliationNote(""); }}><Text style={{ color: ctx.T.whiteInk, fontSize: 10, fontWeight: "700" }}>Reconcile</Text></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${account.name}`} style={ctx.s.pay} disabled={accountBusy} onPress={() => startEditingAccount(account)}><Pencil size={14} color={ctx.T.whiteInk} /></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${account.name}`} style={[ctx.s.pay, { backgroundColor: ctx.T.glassTint, borderWidth: 1, borderColor: ctx.T.edge }]} disabled={accountBusy} onPress={() => confirmDeleteAccount(account)}><Trash2 size={14} color={ctx.T.text} /></Pressable>
           </View>}
         />)}
         {!!reconcilingAccountId && (() => {
@@ -594,7 +594,7 @@ function ProviderOption({ ctx, item, onPress }: { ctx: ScreenProps["ctx"]; item:
   return (
     <Pressable onPress={onPress} style={ctx.s.row}>
       <View style={{ width: 48, height: 42, borderRadius: 9, overflow: "hidden", backgroundColor: "#fff", alignItems: "center", justifyContent: "center" }}>
-        {logo ? <Image source={logo} resizeMode="contain" style={{ width: 46, height: 40 }} /> : <Landmark size={18} color={ctx.T.blue} />}
+        {logo ? <Image source={logo} resizeMode="contain" style={{ width: 46, height: 40 }} /> : <Landmark size={18} color={ctx.T.emerald} />}
       </View>
       <View style={{ flex: 1 }}>
         <Text style={ctx.s.title}>{item.label}</Text>
@@ -613,7 +613,7 @@ export function ProviderSetupScreen({ E, ctx }: ScreenProps) {
       <Header ctx={ctx} title={provider?.label || "Provider connection"} sub={provider?.desc || "Account connection setup"} />
       <Glass ctx={ctx} style={{ ...ctx.s.card, alignItems: "center", paddingVertical: 28 }}>
         {logo && <View style={{ width: 58, height: 48, borderRadius: 10, backgroundColor: "#fff", alignItems: "center", justifyContent: "center", overflow: "hidden", marginBottom: 18 }}><Image source={logo} resizeMode="contain" style={{ width: 54, height: 44 }} /></View>}
-        <AlertTriangle size={38} color={ctx.T.gold} />
+        <AlertTriangle size={38} color={ctx.T.link} />
         <Text style={[ctx.s.title, { fontSize: 16, marginTop: 14 }]}>Under construction</Text>
         <Text style={[ctx.s.meta, { textAlign: "center", marginTop: 8, lineHeight: 17 }]}>
           {provider?.label || "This provider"} account connection is being prepared. You can return to the provider list and choose another option.
@@ -632,7 +632,7 @@ export function CategoriesScreen({ E, ctx }: ScreenProps) {
         {(E.catTotals.length ? E.catTotals : ([["No spending yet", 0]] as [string, number][])).map(([n, v]) => (
           <View key={n} style={ctx.s.cat}>
             <Row ctx={ctx} title={n} sub="Expense category" amount={ctx.money(v)} icon={Tags} />
-            <Bar ctx={ctx} value={E.spent ? (v / E.spent) * 100 : 0} color={ctx.T.violet} />
+            <Bar ctx={ctx} value={E.spent ? (v / E.spent) * 100 : 0} color={ctx.T.emerald} />
           </View>
         ))}
       </Glass>

@@ -171,7 +171,7 @@ export function AdaptiveDialog({ visible, onClose, title, subtitle, ctx, childre
                   borderRadius: 12,
                   border: `1px solid ${ctx.T.edge}`,
                   background: ctx.T.glassTint,
-                  color: ctx.T.muted,
+                  color: ctx.T.text,
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -179,7 +179,7 @@ export function AdaptiveDialog({ visible, onClose, title, subtitle, ctx, childre
                   flexShrink: 0,
                 }}
               >
-                <X size={16} color={ctx.T.muted} />
+                <X size={16} color={ctx.T.text} />
               </ButtonTag>
             </View>
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
@@ -200,7 +200,7 @@ export function AdaptiveDialog({ visible, onClose, title, subtitle, ctx, childre
           {!!subtitle && <Text style={ctx.s.meta}>{subtitle}</Text>}
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel={`Close ${title}`} onPress={onClose} hitSlop={10}>
-          <X size={18} color={ctx.T.muted} />
+          <X size={18} color={ctx.T.text} />
         </Pressable>
       </View>
       <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">

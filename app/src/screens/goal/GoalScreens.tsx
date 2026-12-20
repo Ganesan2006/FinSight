@@ -13,7 +13,7 @@ import { analyzeGoals, Priority, ScenarioInput } from "../../lib/goalEngine";
 
 const PRIORITIES: Priority[] = ["Essential", "Important", "Flexible"];
 const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "SGD"];
-const prioColor = (ctx: ScreenProps["ctx"], p: Priority) => (p === "Essential" ? ctx.T.coral : p === "Important" ? ctx.T.gold : ctx.T.blue);
+const prioColor = (ctx: ScreenProps["ctx"], p: Priority) => (p === "Essential" ? ctx.T.emerald : p === "Important" ? ctx.T.text : ctx.T.muted);
 
 export function GoalTab({ E, ctx }: ScreenProps) {
   const currencies = [...new Set(E.goals.map((goal) => goal.currency))].sort();
@@ -21,7 +21,7 @@ export function GoalTab({ E, ctx }: ScreenProps) {
     <>
       <Header ctx={ctx} title="Goals with a plan" sub="Your future, one contribution at a time." />
       <Glass ctx={ctx} style={ctx.s.available}>
-        <View style={ctx.s.targetIcon}><Target color={ctx.T.violet} size={19} /></View>
+        <View style={ctx.s.targetIcon}><Target color={ctx.T.whiteInk} size={19} /></View>
         <View style={{ flex: 1 }}>
           <Text style={ctx.s.meta}>Monthly savings available</Text>
           <Text style={ctx.s.availableAmount}>{ctx.money(E.availableSavings)}</Text>
@@ -39,10 +39,10 @@ export function GoalTab({ E, ctx }: ScreenProps) {
         const analysis = analyzeGoals(goals, available);
         return <View key={currency}>
           {!analysis.onTrack && comparable && <Pressable onPress={() => { E.changeCurrency(currency); E.setSubpage("Goal conflict analysis"); }}>
-            <Glass ctx={ctx} style={{ ...ctx.s.analysis, borderColor: ctx.T.coral + "55" }}>
+            <Glass ctx={ctx} style={{ ...ctx.s.analysis, borderColor: ctx.T.edgeStrong }}>
               <View style={ctx.s.herotop}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><AlertCircle size={16} color={ctx.T.coral} /><Text style={ctx.s.title}>{currency} goal funding gap</Text></View>
-                <Badge ctx={ctx} label={`${ctx.money(analysis.shortfall, currency)} /mo short`} color={ctx.T.coral} />
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><AlertCircle size={16} color={ctx.T.text} /><Text style={ctx.s.title}>{currency} goal funding gap</Text></View>
+                <Badge ctx={ctx} label={`${ctx.money(analysis.shortfall, currency)} /mo short`} color={ctx.T.text} />
               </View>
               <Text style={[ctx.s.help, { marginTop: 8 }]}>{analysis.conflicts.slice(0, 2).map((item) => `${item.a} ↔ ${item.b}`).join("  ·  ") || "Recorded goals need more monthly savings than currently available."} Tap to open the planner.</Text>
             </Glass>
@@ -57,10 +57,10 @@ export function GoalTab({ E, ctx }: ScreenProps) {
                   <View style={{ flex: 1 }}><Text style={ctx.s.title}>{goal.name}</Text><Text style={ctx.s.meta}>{ctx.money(goal.saved, currency)} of {ctx.money(goal.target, currency)}</Text></View>
                   <Pressable accessibilityRole="button" accessibilityLabel={`Change priority for ${goal.name}`} onPress={() => { E.cyclePriority(goal.id); }}><Badge ctx={ctx} label={goal.priority} color={prioColor(ctx, goal.priority)} /></Pressable>
                 </View>
-                <Bar ctx={ctx} value={plan.progress} color={ctx.T.violet} />
+                <Bar ctx={ctx} value={plan.progress} color={ctx.T.emerald} />
                 <View style={ctx.s.herotop}>
                   <Text style={ctx.s.meta}>{Math.round(plan.progress)}% · {plan.months} months left</Text>
-                  <Text style={{ color: plan.funded ? ctx.T.mint : ctx.T.coral, fontSize: 10, fontWeight: "700" }}>{ctx.money(Math.round(plan.allocated), currency)}/mo {plan.funded ? "✓" : "⚠"}</Text>
+                  <Text style={{ color: plan.funded ? ctx.T.link : ctx.T.text, fontSize: 10, fontWeight: "700" }}>{ctx.money(Math.round(plan.allocated), currency)}/mo {plan.funded ? "✓" : "⚠"}</Text>
                 </View>
               </Pressable>;
             })}
@@ -119,12 +119,12 @@ export function GoalDetailScreen({ E, ctx }: ScreenProps) {
       <Header ctx={ctx} title={g.name} sub={`${g.priority} priority · target ${ctx.fmtDate(g.date)}`} />
       <Glass ctx={ctx}>
         <Text style={ctx.s.statBig}>{ctx.money(g.saved, g.currency)} <Text style={ctx.s.meta}>of {ctx.money(g.target, g.currency)}</Text></Text>
-        <Bar ctx={ctx} value={plan.progress} color={ctx.T.violet} />
+        <Bar ctx={ctx} value={plan.progress} color={ctx.T.emerald} />
         <View style={{ marginTop: 14 }}>
           <Row ctx={ctx} title="Remaining" sub="To reach target" amount={ctx.money(plan.remaining, g.currency)} />
-          <Row ctx={ctx} title="Required saving" sub={`Over ${plan.months} months`} amount={ctx.money(Math.round(plan.required), g.currency) + "/mo"} color={ctx.T.gold} />
-          <Row ctx={ctx} title="Current allocation" sub="After prioritization" amount={ctx.money(Math.round(plan.allocated), g.currency) + "/mo"} color={plan.funded ? ctx.T.mint : ctx.T.coral} />
-          <Row ctx={ctx} title="Monthly shortfall" sub={plan.funded ? "Fully funded" : "Gap to close"} amount={ctx.money(Math.round(plan.shortfall), g.currency)} color={plan.shortfall > 0 ? ctx.T.coral : ctx.T.mint} />
+          <Row ctx={ctx} title="Required saving" sub={`Over ${plan.months} months`} amount={ctx.money(Math.round(plan.required), g.currency) + "/mo"} color={ctx.T.text} />
+          <Row ctx={ctx} title="Current allocation" sub="After prioritization" amount={ctx.money(Math.round(plan.allocated), g.currency) + "/mo"} color={plan.funded ? ctx.T.link : ctx.T.text} />
+          <Row ctx={ctx} title="Monthly shortfall" sub={plan.funded ? "Fully funded" : "Gap to close"} amount={ctx.money(Math.round(plan.shortfall), g.currency)} color={plan.shortfall > 0 ? ctx.T.text : ctx.T.link} />
           <Row ctx={ctx} title="Projected finish" sub={plan.delayMonths > 0 ? `${plan.delayMonths} mo past deadline` : "On track"} amount={plan.projectedDate === "—" ? "—" : ctx.fmtDate(plan.projectedDate)} />
         </View>
       </Glass>
@@ -147,7 +147,7 @@ export function GoalDetailScreen({ E, ctx }: ScreenProps) {
         <Row ctx={ctx} title="Change priority" sub="Open the ranking screen" amount="" icon={Sparkles} onPress={() => E.setSubpage("Goal priority")} />
         <Row ctx={ctx} title="What-if scenario" sub="Test income boosts & timelines" amount="" icon={TrendingUp} onPress={() => E.setSubpage("Goal scenario")} />
         <Pressable style={ctx.s.deleteButton} onPress={() => E.deleteGoal(g.id)}>
-          <Text style={{ color: ctx.T.coral, fontSize: 11, fontWeight: "700" }}>Delete this goal</Text>
+          <Text style={{ color: ctx.T.text, fontSize: 11, fontWeight: "700" }}>Delete this goal</Text>
         </Pressable>
       </Glass>
     </>
@@ -173,7 +173,7 @@ export function GoalConflictScreen({ E, ctx }: ScreenProps) {
             <Text style={ctx.s.meta}>Available monthly savings</Text>
             <Text style={ctx.s.statBig}>{ctx.money(savings)}</Text>
           </View>
-          <Badge ctx={ctx} label={analysis.onTrack ? "On track" : ctx.money(Math.round(analysis.shortfall)) + " short"} color={analysis.onTrack ? ctx.T.mint : ctx.T.coral} />
+          <Badge ctx={ctx} label={analysis.onTrack ? "On track" : ctx.money(Math.round(analysis.shortfall)) + " short"} color={analysis.onTrack ? ctx.T.emerald : ctx.T.text} />
         </View>
         <View style={{ marginTop: 12 }}>
           <Text style={ctx.s.meta}>Total required by all goals: {ctx.money(Math.round(analysis.totalRequired))}/mo · allocated {ctx.money(Math.round(analysis.totalAllocated))}/mo</Text>
@@ -185,8 +185,8 @@ export function GoalConflictScreen({ E, ctx }: ScreenProps) {
         {analysis.conflicts.length ? analysis.conflicts.map((c, i) => (
           <View key={i} style={ctx.s.cat}>
             <View style={ctx.s.herotop}>
-              <Text style={[ctx.s.title, { color: ctx.T.coral }]}>{c.a} ↔ {c.b}</Text>
-              <AlertCircle size={14} color={ctx.T.coral} />
+              <Text style={ctx.s.title}>{c.a} ↔ {c.b}</Text>
+              <AlertCircle size={14} color={ctx.T.text} />
             </View>
             <Text style={[ctx.s.meta, { marginTop: 5, lineHeight: 15 }]}>{c.reason}</Text>
           </View>
@@ -204,7 +204,7 @@ export function GoalConflictScreen({ E, ctx }: ScreenProps) {
               </View>
               <Badge ctx={ctx} label={p.priority} color={prioColor(ctx, p.priority)} />
             </View>
-            <Bar ctx={ctx} value={p.required ? (p.allocated / p.required) * 100 : 100} color={p.funded ? ctx.T.mint : ctx.T.coral} />
+            <Bar ctx={ctx} value={p.required ? (p.allocated / p.required) * 100 : 100} color={p.funded ? ctx.T.emerald : ctx.T.text} />
             <Text style={[ctx.s.meta, { marginTop: 5 }]}>
               Needs {ctx.money(Math.round(p.required))}/mo → gets {ctx.money(Math.round(p.allocated))}/mo{p.delayMonths > 0 ? ` · finishes ${ctx.fmtDate(p.projectedDate)} (+${p.delayMonths} mo)` : " · on track"}
             </Text>
@@ -246,13 +246,13 @@ export function GoalPriorityScreen({ E, ctx }: ScreenProps) {
         <Glass key={p.id} ctx={ctx} style={{ marginBottom: 10 }}>
           <View style={ctx.s.herotop}>
             <Text style={ctx.s.title}>{p.name}</Text>
-            <Text style={{ color: p.funded ? ctx.T.mint : ctx.T.coral, fontSize: 10, fontWeight: "700" }}>{ctx.money(Math.round(p.allocated))}/mo</Text>
+            <Text style={{ color: p.funded ? ctx.T.link : ctx.T.text, fontSize: 10, fontWeight: "700" }}>{ctx.money(Math.round(p.allocated))}/mo</Text>
           </View>
           <Text style={[ctx.s.meta, { marginTop: 3 }]}>Needs {ctx.money(Math.round(p.required))}/mo · {ctx.fmtDate(p.date)}</Text>
           <View style={{ flexDirection: "row", gap: 7, marginTop: 10 }}>
             {PRIORITIES.map((pr) => (
               <Pressable key={pr} style={[ctx.s.kindTile, { minWidth: "30%" }, p.priority === pr && ctx.s.kindActive]} onPress={() => E.setPriority(p.id, pr)}>
-                <Text style={{ color: p.priority === pr ? ctx.T.mint : ctx.T.muted, fontSize: 9, fontWeight: "600" }}>{pr}</Text>
+                <Text style={{ color: p.priority === pr ? ctx.T.whiteInk : ctx.T.muted, fontSize: 10, fontWeight: "600" }}>{pr}</Text>
               </Pressable>
             ))}
           </View>
@@ -290,7 +290,7 @@ export function GoalScenarioScreen({ E, ctx }: ScreenProps) {
         <Field ctx={ctx} label="Cut spending by %" value={cut} onChangeText={setCut} keyboardType="numeric" placeholder="e.g. 15" />
         <Field ctx={ctx} label="Extend flexible deadlines by N months" value={extend} onChangeText={setExtend} keyboardType="numeric" placeholder="e.g. 12" />
         <Pressable style={[ctx.s.kindTile, stretch && ctx.s.kindActive]} onPress={() => setStretch((v) => !v)}>
-          <Text style={{ color: stretch ? ctx.T.mint : ctx.T.muted, fontSize: 10 }}>Stretch important goals to 1.5× timeline</Text>
+          <Text style={{ color: stretch ? ctx.T.whiteInk : ctx.T.muted, fontSize: 11, fontWeight: "600" }}>Stretch important goals to 1.5× timeline</Text>
         </Pressable>
       </Glass>
 
@@ -301,7 +301,7 @@ export function GoalScenarioScreen({ E, ctx }: ScreenProps) {
             <Text style={ctx.s.meta}>Monthly savings in scenario</Text>
             <Text style={ctx.s.statBig}>{ctx.money(savings)}</Text>
           </View>
-          <Badge ctx={ctx} label={whatIf.onTrack ? "All goals funded" : ctx.money(Math.round(whatIf.shortfall)) + " short"} color={whatIf.onTrack ? ctx.T.mint : ctx.T.coral} />
+          <Badge ctx={ctx} label={whatIf.onTrack ? "All goals funded" : ctx.money(Math.round(whatIf.shortfall)) + " short"} color={whatIf.onTrack ? ctx.T.emerald : ctx.T.text} />
         </View>
         <Text style={[ctx.s.meta, { marginTop: 10 }]}>
           Shortfall moves from {ctx.money(Math.round(base.shortfall))} → {ctx.money(Math.round(whatIf.shortfall))}/mo
@@ -314,7 +314,7 @@ export function GoalScenarioScreen({ E, ctx }: ScreenProps) {
           <View key={p.id} style={ctx.s.cat}>
             <View style={ctx.s.herotop}>
               <Text style={ctx.s.title}>{p.name}</Text>
-              <Text style={{ color: p.funded ? ctx.T.mint : ctx.T.coral, fontSize: 10, fontWeight: "700" }}>{ctx.money(Math.round(p.allocated))}/mo</Text>
+              <Text style={{ color: p.funded ? ctx.T.link : ctx.T.text, fontSize: 10, fontWeight: "700" }}>{ctx.money(Math.round(p.allocated))}/mo</Text>
             </View>
             <Text style={[ctx.s.meta, { marginTop: 4 }]}>
               {p.priority} · projected {p.projectedDate === "—" ? "—" : ctx.fmtDate(p.projectedDate)}{p.delayMonths > 0 ? ` (+${p.delayMonths} mo late)` : " · on time"}

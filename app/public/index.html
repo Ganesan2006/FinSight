@@ -5,16 +5,60 @@
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
     <meta name="color-scheme" content="dark light" />
-    <meta name="theme-color" content="#080D18" />
+    <meta name="theme-color" content="#030104" />
     <title>Finance Copilot — FinSight</title>
     <style id="expo-reset">
+      :root {
+        --fs-void: rgb(3, 1, 4);
+        --fs-emerald: rgb(20, 130, 81);
+        --fs-white: rgb(255, 255, 255);
+        --fs-canvas: var(--fs-white);
+        --fs-ink: var(--fs-void);
+        --fs-glass: rgba(255, 255, 255, 0.78);
+        --fs-edge: rgba(3, 1, 4, 0.12);
+        --fs-scroll-thumb: rgba(20, 130, 81, 0.55);
+        --fs-scroll-track: rgba(3, 1, 4, 0.06);
+        color-scheme: light dark;
+        accent-color: rgb(20, 130, 81);
+        scrollbar-color: var(--fs-scroll-thumb) var(--fs-scroll-track);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) {
+          --fs-canvas: var(--fs-void);
+          --fs-ink: var(--fs-white);
+          --fs-glass: rgba(11, 22, 16, 0.88);
+          --fs-edge: rgba(255, 255, 255, 0.18);
+          --fs-scroll-thumb: rgba(20, 130, 81, 0.75);
+          --fs-scroll-track: rgba(255, 255, 255, 0.06);
+        }
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+        --fs-canvas: var(--fs-void);
+        --fs-ink: var(--fs-white);
+        --fs-glass: rgba(11, 22, 16, 0.88);
+        --fs-edge: rgba(255, 255, 255, 0.18);
+        --fs-scroll-thumb: rgba(20, 130, 81, 0.75);
+        --fs-scroll-track: rgba(255, 255, 255, 0.06);
+      }
+      :root[data-theme="light"] {
+        color-scheme: light;
+        --fs-canvas: var(--fs-white);
+        --fs-ink: var(--fs-void);
+        --fs-glass: rgba(255, 255, 255, 0.82);
+        --fs-edge: rgba(3, 1, 4, 0.12);
+        --fs-scroll-thumb: rgba(20, 130, 81, 0.55);
+        --fs-scroll-track: rgba(3, 1, 4, 0.06);
+      }
+
       html,
       body {
         height: 100%;
         margin: 0;
-        background-color: #080D18;
-        color: #F4F7FC;
-        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background-color: var(--fs-canvas);
+        color: var(--fs-ink);
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+        -webkit-font-smoothing: antialiased;
       }
       body {
         overflow: hidden;
@@ -37,36 +81,38 @@
         width: 100%;
         height: 100%;
         background:
-          radial-gradient(circle at 85% 8%, rgba(99, 115, 255, 0.24), transparent 42%),
-          radial-gradient(circle at 12% 45%, rgba(38, 207, 170, 0.16), transparent 42%),
-          #080D18;
+          radial-gradient(circle at 82% 10%, rgba(20, 130, 81, 0.24), transparent 44%),
+          radial-gradient(circle at 14% 78%, rgba(20, 130, 81, 0.14), transparent 46%),
+          var(--fs-canvas);
       }
       .fs-boot-mark {
-        width: 44px;
-        height: 44px;
-        border-radius: 14px;
-        border: 1px solid rgba(120, 229, 193, 0.35);
-        background: rgba(120, 229, 193, 0.14);
+        width: 48px;
+        height: 48px;
+        border-radius: 16px;
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        background: rgb(20, 130, 81);
+        box-shadow: 0 12px 30px rgba(20, 130, 81, 0.34);
         display: grid;
         place-items: center;
-        color: #78E5C1;
+        color: rgb(255, 255, 255);
         font-weight: 700;
-        font-size: 18px;
+        font-size: 19px;
       }
       .fs-boot-title {
-        font-size: 15px;
+        font-size: 16px;
         font-weight: 700;
-        letter-spacing: -0.01em;
-        color: #F4F7FC;
+        letter-spacing: -0.02em;
+        color: var(--fs-ink);
       }
       .fs-boot-sub {
         font-size: 12px;
-        color: #8B98AE;
+        opacity: 0.72;
+        color: var(--fs-ink);
       }
 
       /* Natural interactions & accessible focus rings */
       :where(button, [role="button"], a, input, textarea, select, [tabindex]):focus-visible {
-        outline: 2px solid CanvasText;
+        outline: 2px solid currentColor;
         outline-offset: 3px;
       }
       :where(button.fs-btn, [role="button"].fs-btn) {
@@ -74,27 +120,30 @@
       }
       @media (hover: hover) {
         :where(button.fs-btn, [role="button"].fs-btn):hover {
-          box-shadow: 0 4px 16px rgb(0 0 0 / 0.22);
+          box-shadow: 0 6px 20px rgba(20, 130, 81, 0.24);
         }
       }
       @media (prefers-reduced-motion: no-preference) {
         :where(button.fs-btn, [role="button"].fs-btn):active {
-          scale: 0.97;
+          scale: 0.98;
         }
       }
 
-      /* Native top-layer <dialog> with scroll containment & @starting-style transitions */
+      /* Native top-layer <dialog> with iPhone Liquid Glass surface, scroll containment & @starting-style */
       dialog.fs-dialog {
         margin: auto;
         padding: 0;
-        border: 1px solid rgba(225, 237, 255, 0.2);
-        border-radius: 24px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 28px;
         width: min(500px, calc(100vw - 24px));
-        max-height: min(88dvh, 760px);
-        color: inherit;
-        background: rgba(15, 22, 37, 0.96);
-        backdrop-filter: blur(22px);
-        box-shadow: 0 24px 64px rgba(1, 4, 10, 0.55);
+        max-height: min(88dvh, 780px);
+        color: rgb(255, 255, 255);
+        background:
+          linear-gradient(165deg, rgba(20, 130, 81, 0.22), rgba(3, 1, 4, 0.92) 55%);
+        backdrop-filter: blur(28px) saturate(160%);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.24),
+          0 28px 72px rgba(3, 1, 4, 0.65);
         opacity: 0;
         transition-property: opacity, transform, display, overlay;
         transition-duration: 0.24s;
@@ -102,9 +151,13 @@
         transition-behavior: allow-discrete;
       }
       dialog.fs-dialog[data-theme="light"] {
-        background: rgba(255, 255, 255, 0.94);
-        border-color: rgba(20, 26, 38, 0.14);
-        color: #141A26;
+        background:
+          linear-gradient(165deg, rgba(255, 255, 255, 0.96), rgba(242, 250, 246, 0.92));
+        border-color: rgba(20, 130, 81, 0.26);
+        color: rgb(3, 1, 4);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.9),
+          0 24px 60px rgba(3, 1, 4, 0.16);
       }
       @media (prefers-reduced-motion: no-preference) {
         dialog.fs-dialog {
@@ -117,7 +170,7 @@
       dialog.fs-dialog::backdrop {
         overflow: hidden;
         overscroll-behavior: contain;
-        background-color: rgba(2, 5, 12, 0);
+        background-color: rgba(3, 1, 4, 0);
         transition-property: background-color, display, overlay;
         transition-duration: 0.24s;
         transition-timing-function: ease-out;
@@ -136,16 +189,23 @@
         }
       }
       dialog.fs-dialog[open]:where(:not([data-closing]))::backdrop {
-        background-color: rgba(2, 5, 12, 0.62);
-        backdrop-filter: blur(4px);
+        background-color: rgba(3, 1, 4, 0.62);
+        backdrop-filter: blur(6px);
         @starting-style {
-          background-color: rgba(2, 5, 12, 0);
+          background-color: rgba(3, 1, 4, 0);
         }
       }
       @media (prefers-reduced-motion: reduce) {
         dialog.fs-dialog,
         dialog.fs-dialog::backdrop {
           transition-duration: 0.1s;
+        }
+      }
+      @media (forced-colors: active) {
+        dialog.fs-dialog {
+          border: 2px solid CanvasText;
+          background: Canvas;
+          color: CanvasText;
         }
       }
 
@@ -165,12 +225,6 @@
         .fs-spa-view.inactive {
           display: none;
         }
-      }
-
-      /* Off-screen list item rendering optimization */
-      .fs-offscreen-row {
-        content-visibility: auto;
-        contain-intrinsic-block-size: auto 64px;
       }
 
       /* Accessible native <progress> spinner */
@@ -200,8 +254,8 @@
         --_to: calc(90deg + var(--arc-end, 158deg));
         --size: 28px;
         --thickness: 2.5px;
-        --spinner-color: #78E5C1;
-        --track-color: rgba(225, 237, 255, 0.14);
+        --spinner-color: rgb(20, 130, 81);
+        --track-color: rgba(20, 130, 81, 0.18);
         --spinner-duration: 1.3s;
         --_used-spinner-duration: var(--spinner-duration);
         position: relative;

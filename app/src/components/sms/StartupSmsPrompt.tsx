@@ -118,13 +118,13 @@ export function StartupSmsPrompt({ E, ctx }: { E: Engine; ctx: Ctx }) {
           padding: 12,
           borderRadius: 14,
           borderWidth: 1,
-          borderColor: ctx.T.mint + "40",
-          backgroundColor: ctx.T.mint + "14",
+          borderColor: ctx.T.edgeStrong,
+          backgroundColor: ctx.T.glassEmerald,
           marginBottom: 12,
         }}
       >
-        <View style={[ctx.s.rowIcon, { backgroundColor: ctx.T.mint + "22" }]}>
-          <MessageSquareText size={16} color={ctx.T.mint} />
+        <View style={ctx.s.rowIcon}>
+          <MessageSquareText size={16} color={ctx.T.link} />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={ctx.s.title}>Explicit, review-first SMS parsing</Text>
@@ -180,8 +180,8 @@ export function StartupSmsPrompt({ E, ctx }: { E: Engine; ctx: Ctx }) {
               E.setSubpage("Export data");
             }}
           >
-            <FileSpreadsheet size={15} color={ctx.T.mint} />
-            <Text style={{ color: ctx.T.mint, fontSize: 11, fontWeight: "700" }}>Open CSV import instead</Text>
+            <FileSpreadsheet size={15} color={ctx.T.link} />
+            <Text style={{ color: ctx.T.link, fontSize: 11, fontWeight: "700" }}>Open CSV import instead</Text>
           </Pressable>
         </>
       )}
@@ -208,7 +208,7 @@ export function StartupSmsPrompt({ E, ctx }: { E: Engine; ctx: Ctx }) {
       <IosShortcutBridgeCard ctx={ctx} />
 
       <View style={[ctx.s.securityNote, { paddingBottom: 6 }]}>
-        <ShieldCheck size={14} color={ctx.T.mint} />
+        <ShieldCheck size={14} color={ctx.T.link} />
         <Text style={[ctx.s.meta, { flex: 1 }]}>Raw SMS bodies are never stored in your ledger.</Text>
       </View>
 
@@ -217,7 +217,7 @@ export function StartupSmsPrompt({ E, ctx }: { E: Engine; ctx: Ctx }) {
           <Text style={ctx.s.meta}>Don&apos;t ask again today</Text>
         </Pressable>
         <Pressable accessibilityRole="button" onPress={dismiss} style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 8, paddingHorizontal: 6 }}>
-          <Sparkles size={13} color={ctx.T.mint} />
+          <Sparkles size={13} color={ctx.T.link} />
           <Text style={ctx.s.link}>Not now</Text>
         </Pressable>
       </View>

@@ -1,9 +1,9 @@
-// Liquid Glass reusable primitives — every panel in the app is built from these.
+// iPhone Liquid Glass UI Primitives — strict 60/30/10 White, Emerald, Obsidian.
 import React from "react";
-import { Modal, Platform, Pressable, ScrollView, TextInput, View, ViewStyle } from "react-native";
+import { Modal, Platform, Pressable, ScrollView, Text, TextInput, View, ViewStyle } from "react-native";
 import { BlurView } from "expo-blur";
 import { ChevronRight, X } from "lucide-react-native";
-import { GlassStyles, GlassTheme } from "../../theme/glass";
+import { EMERALD, GlassStyles, GlassTheme, PURE_WHITE } from "../../theme/glass";
 
 export interface Ctx {
   s: GlassStyles;
@@ -13,11 +13,15 @@ export interface Ctx {
   fmtDate: (d: string) => string;
 }
 
-// Glass panel: 1px inner edge + blur tint + soft diffused shadow
+const webGlassBackdrop: any =
+  Platform.OS === "web"
+    ? { backdropFilter: "blur(24px) saturate(160%)", WebkitBackdropFilter: "blur(24px) saturate(160%)" }
+    : {};
+
 export function Glass({ ctx, children, style }: { ctx: Ctx; children: React.ReactNode; style?: ViewStyle }) {
   const androidSolid = Platform.OS === "android";
   return (
-    <View style={[ctx.s.glassWrap, style]}>
+    <View style={[ctx.s.glassWrap, webGlassBackdrop, style]}>
       {androidSolid ? (
         <View style={ctx.s.glass}>{children}</View>
       ) : (
@@ -39,14 +43,12 @@ export function Header({ ctx, title, sub }: { ctx: Ctx; title: string; sub?: str
   );
 }
 
-import { Text } from "react-native";
-
 export function Section({ ctx, title, right, onPress }: { ctx: Ctx; title: string; right?: string; onPress?: () => void }) {
   return (
     <View style={ctx.s.section}>
       <Text style={ctx.s.h2}>{title}</Text>
       {!!right && (
-        <Pressable onPress={onPress} hitSlop={8}>
+        <Pressable accessibilityRole={onPress ? "button" : "text"} onPress={onPress} hitSlop={8}>
           <Text style={ctx.s.link}>{right}</Text>
         </Pressable>
       )}
@@ -58,42 +60,108 @@ export function Bar({ ctx, value, color }: { ctx: Ctx; value: number; color?: st
   const pct = Math.min(100, Math.max(0, value));
   return (
     <View style={ctx.s.bar}>
-      <View style={{ width: `${pct}%` as any, height: "100%", backgroundColor: color || ctx.T.mint, borderRadius: 4 }} />
+      <View style={{ width: `${pct}%` as any, height: "100%", backgroundColor: color || EMERALD, borderRadius: 999 }} />
     </View>
   );
 }
 
-export function Badge({ ctx, label, color }: { ctx: Ctx; label: string; color?: string }) {
-  const c = color || ctx.T.mint;
+export function Badge({
+  ctx,
+  label,
+  color,
+  solid,
+}: {
+  ctx: Ctx;
+  label: string;
+  color?: string;
+  solid?: boolean;
+}) {
+  const isEmerald = solid || !color || color === EMERALD;
+  if (isEmerald) {
+    return (
+      <View style={[ctx.s.badge, { borderColor: EMERALD, backgroundColor: EMERALD }]}>
+        <Text style={{ color: PURE_WHITE, fontSize: 10, fontWeight: "700" }}>{label}</Text>
+      </View>
+    );
+  }
   return (
-    <View style={[ctx.s.badge, { borderColor: c + "55", backgroundColor: c + "18" }]}>
-      <Text style={{ color: c, fontSize: 9, fontWeight: "600" }}>{label}</Text>
+    <View style={[ctx.s.badge, { borderColor: color, backgroundColor: ctx.T.name === "dark" ? "rgba(255,255,255,0.10)" : "rgba(3,1,4,0.06)" }]}>
+      <Text style={{ color, fontSize: 10, fontWeight: "700" }}>{label}</Text>
     </View>
   );
 }
 
-export function Row({ ctx, title, sub, amount, color, icon: Icon, onPress, right }: { ctx: Ctx; title: string; sub?: string; amount?: string; color?: string; icon?: any; onPress?: () => void; right?: React.ReactNode }) {
+export function Row({
+  ctx,
+  title,
+  sub,
+  amount,
+  color,
+  icon: Icon,
+  onPress,
+  right,
+}: {
+  ctx: Ctx;
+  title: string;
+  sub?: string;
+  amount?: string;
+  color?: string;
+  icon?: any;
+  onPress?: () => void;
+  right?: React.ReactNode;
+}) {
+  const iconColor = ctx.T.name === "dark" ? PURE_WHITE : EMERALD;
+  const amountColor =
+    color && color !== EMERALD && color !== ctx.T.text
+      ? color
+      : color === EMERALD && ctx.T.name === "dark"
+      ? PURE_WHITE
+      : color || ctx.T.text;
+
   const body = (
     <>
       <View style={ctx.s.rowIcon}>
-        {Icon ? <Icon size={16} color={color || ctx.T.blue} /> : <Text style={{ color: color || ctx.T.text, fontWeight: "700", fontSize: 12 }}>{title.slice(0, 1).toUpperCase()}</Text>}
+        {Icon ? (
+          <Icon size={16} color={iconColor} />
+        ) : (
+          <Text style={{ color: iconColor, fontWeight: "700", fontSize: 12 }}>{title.slice(0, 1).toUpperCase()}</Text>
+        )}
       </View>
       <View style={{ flex: 1 }}>
         <Text style={ctx.s.title}>{title}</Text>
         {!!sub && <Text style={[ctx.s.meta, { marginTop: 2 }]} numberOfLines={2}>{sub}</Text>}
       </View>
-      {!!amount && <Text style={[ctx.s.value, { color: color || ctx.T.text }]}>{amount}</Text>}
+      {!!amount && <Text style={[ctx.s.value, { color: amountColor }]}>{amount}</Text>}
       {right}
     </>
   );
-  return onPress ? <Pressable onPress={onPress} style={ctx.s.row}>{body}</Pressable> : <View style={ctx.s.row}>{body}</View>;
+  return onPress ? <Pressable accessibilityRole="button" onPress={onPress} style={ctx.s.row}>{body}</Pressable> : <View style={ctx.s.row}>{body}</View>;
 }
 
-export function Field({ ctx, label, value, onChangeText, placeholder, keyboardType, secure, multiline }: { ctx: Ctx; label?: string; value: string; onChangeText: (v: string) => void; placeholder?: string; keyboardType?: any; secure?: boolean; multiline?: boolean }) {
+export function Field({
+  ctx,
+  label,
+  value,
+  onChangeText,
+  placeholder,
+  keyboardType,
+  secure,
+  multiline,
+}: {
+  ctx: Ctx;
+  label?: string;
+  value: string;
+  onChangeText: (v: string) => void;
+  placeholder?: string;
+  keyboardType?: any;
+  secure?: boolean;
+  multiline?: boolean;
+}) {
   return (
     <>
-      {!!label && <Text style={[ctx.s.meta, { marginBottom: 5, color: ctx.T.muted }]}>{label}</Text>}
+      {!!label && <Text style={[ctx.s.meta, { marginBottom: 5, color: ctx.T.muted, fontWeight: "600" }]}>{label}</Text>}
       <TextInput
+        accessibilityLabel={label || placeholder}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
@@ -102,7 +170,7 @@ export function Field({ ctx, label, value, onChangeText, placeholder, keyboardTy
         secureTextEntry={secure}
         multiline={multiline}
         autoCapitalize="none"
-        style={[ctx.s.input, multiline ? { height: 74, paddingTop: 12, textAlignVertical: "top" } : null]}
+        style={[ctx.s.input, multiline ? { height: 82, paddingTop: 12, textAlignVertical: "top" } : null]}
       />
     </>
   );
@@ -111,8 +179,16 @@ export function Field({ ctx, label, value, onChangeText, placeholder, keyboardTy
 export function AmountField({ ctx, symbol, value, onChangeText }: { ctx: Ctx; symbol: string; value: string; onChangeText: (v: string) => void }) {
   return (
     <View style={ctx.s.amountBox}>
-      <Text style={{ color: ctx.T.muted, fontSize: 19, fontWeight: "600" }}>{symbol}</Text>
-      <TextInput value={value} onChangeText={onChangeText} placeholder="0" keyboardType="decimal-pad" placeholderTextColor={ctx.T.faint} style={ctx.s.amountInput} />
+      <Text style={{ color: ctx.T.name === "dark" ? PURE_WHITE : EMERALD, fontSize: 16, fontWeight: "700" }}>{symbol}</Text>
+      <TextInput
+        accessibilityLabel={`Amount in ${symbol}`}
+        value={value}
+        onChangeText={onChangeText}
+        placeholder="0"
+        keyboardType="decimal-pad"
+        placeholderTextColor={ctx.T.faint}
+        style={ctx.s.amountInput}
+      />
     </View>
   );
 }
@@ -120,38 +196,70 @@ export function AmountField({ ctx, symbol, value, onChangeText }: { ctx: Ctx; sy
 export function Chips({ ctx, options, value, onChange }: { ctx: Ctx; options: string[]; value: string; onChange: (v: string) => void }) {
   return (
     <View style={ctx.s.kindGrid}>
-      {options.map((o) => (
-        <Pressable key={o} onPress={() => onChange(o)} style={[ctx.s.kindTile, value === o && ctx.s.kindActive]}>
-          <Text style={{ color: value === o ? ctx.T.mint : ctx.T.muted, fontSize: 9, fontWeight: "600" }}>{o}</Text>
-        </Pressable>
-      ))}
+      {options.map((o) => {
+        const active = value === o;
+        return (
+          <Pressable
+            key={o}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+            onPress={() => onChange(o)}
+            style={[ctx.s.kindTile, active && ctx.s.kindActive]}
+          >
+            <Text style={{ color: active ? PURE_WHITE : ctx.T.text, fontSize: 11, fontWeight: active ? "700" : "600" }}>{o}</Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
 
-export function PrimaryButton({ ctx, label, onPress, disabled, loading, danger }: { ctx: Ctx; label: string; onPress: () => void; disabled?: boolean; loading?: boolean; danger?: boolean }) {
+export function PrimaryButton({
+  ctx,
+  label,
+  onPress,
+  disabled,
+  loading,
+  danger,
+}: {
+  ctx: Ctx;
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  loading?: boolean;
+  danger?: boolean;
+}) {
   return (
     <Pressable
+      accessibilityRole="button"
       disabled={disabled || loading}
       onPress={onPress}
-      style={[ctx.s.save, danger && { backgroundColor: "transparent", borderWidth: 1, borderColor: ctx.T.coral + "66" }, (disabled || loading) && { opacity: 0.55 }]}
+      style={[
+        ctx.s.save,
+        danger && {
+          backgroundColor: ctx.T.name === "dark" ? "rgba(255,255,255,0.08)" : "rgba(3,1,4,0.06)",
+          borderWidth: 1,
+          borderColor: ctx.T.text,
+          justifyContent: "center",
+        },
+        (disabled || loading) && { opacity: 0.52 },
+      ]}
     >
-      <Text style={[ctx.s.saveText, danger && { color: ctx.T.coral }]}>{loading ? "Please wait…" : label}</Text>
-      {!danger && <ChevronRight size={17} color={ctx.T.primaryBtnText} />}
+      <Text style={[ctx.s.saveText, danger && { color: ctx.T.text }]}>{loading ? "Please wait…" : label}</Text>
+      {!danger && <ChevronRight size={17} color={PURE_WHITE} />}
     </Pressable>
   );
 }
 
 export function GhostButton({ ctx, label, icon: Icon, onPress }: { ctx: Ctx; label: string; icon?: any; onPress: () => void }) {
   return (
-    <Pressable style={ctx.s.ghostBtn} onPress={onPress}>
-      {!!Icon && <Icon size={15} color={ctx.T.mint} />}
-      <Text style={{ color: ctx.T.mint, fontSize: 11, fontWeight: "700" }}>{label}</Text>
+    <Pressable accessibilityRole="button" style={ctx.s.ghostBtn} onPress={onPress}>
+      {!!Icon && <Icon size={15} color={ctx.T.link} />}
+      <Text style={{ color: ctx.T.link, fontSize: 12, fontWeight: "700" }}>{label}</Text>
     </Pressable>
   );
 }
 
-// Bottom sheet with glass material (Quick Add, forms, pickers)
 export function GlassSheet({ ctx, visible, title, subtitle, onClose, children }: { ctx: Ctx; visible: boolean; title: string; subtitle?: string; onClose: () => void; children: React.ReactNode }) {
   const androidSolid = Platform.OS === "android";
   const body = <SheetBody ctx={ctx} title={title} subtitle={subtitle} onClose={onClose}>{children}</SheetBody>;
@@ -159,8 +267,12 @@ export function GlassSheet({ ctx, visible, title, subtitle, onClose, children }:
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={ctx.s.modalRoot}>
         <Pressable style={ctx.s.scrim} onPress={onClose} />
-        {androidSolid ? <View style={ctx.s.modal}>{body}</View> : (
-          <BlurView intensity={ctx.T.sheetBlurIntensity} tint={ctx.T.name as any} style={ctx.s.modal}>{body}</BlurView>
+        {androidSolid ? (
+          <View style={ctx.s.modal}>{body}</View>
+        ) : (
+          <BlurView intensity={ctx.T.sheetBlurIntensity} tint={ctx.T.name as any} style={ctx.s.modal}>
+            {body}
+          </BlurView>
         )}
       </View>
     </Modal>
@@ -171,12 +283,12 @@ function SheetBody({ ctx, title, subtitle, onClose, children }: { ctx: Ctx; titl
   return (
     <>
       <View style={ctx.s.modalHandle} />
-      <View style={ctx.s.herotop}>
-        <View>
+      <View style={[ctx.s.herotop, { marginBottom: 12 }]}>
+        <View style={{ flex: 1 }}>
           <Text style={ctx.s.modalTitle}>{title}</Text>
           {!!subtitle && <Text style={ctx.s.meta}>{subtitle}</Text>}
         </View>
-        <Pressable onPress={onClose} hitSlop={10}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Close ${title}`} onPress={onClose} hitSlop={10}>
           <X color={ctx.T.muted} size={18} />
         </Pressable>
       </View>
@@ -189,5 +301,5 @@ function SheetBody({ ctx, title, subtitle, onClose, children }: { ctx: Ctx; titl
 }
 
 export function EmptyState({ ctx, text }: { ctx: Ctx; text: string }) {
-  return <Text style={[ctx.s.help, { paddingVertical: 14, textAlign: "center" }]}>{text}</Text>;
+  return <Text style={[ctx.s.help, { paddingVertical: 16, textAlign: "center" }]}>{text}</Text>;
 }

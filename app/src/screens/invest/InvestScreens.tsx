@@ -36,30 +36,32 @@ export function InvestTab({ E, ctx }: ScreenProps) {
     <>
       <Header ctx={ctx} title="Your portfolio" sub="Small steps, long horizons." />
       <LinearGradient colors={ctx.T.investGrad} style={ctx.s.hero}>
-        <Text style={ctx.s.meta}>{`Portfolio value · ${E.currency}`}</Text>
+        <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>{`Portfolio value · ${E.currency}`}</Text>
         <Text style={ctx.s.big}>{ctx.money(E.portfolioValue)}</Text>
         <View style={ctx.s.herotop}>
-          <Text style={ctx.s.meta}>Invested {ctx.money(E.investedTotal)}</Text>
-          <Text style={{ color: gain >= 0 ? ctx.T.mint : ctx.T.coral, fontSize: 11, fontWeight: "700" }}>
-            {gain >= 0 ? "▲ +" : "▼ "}{ctx.money(Math.abs(gain))} ({gainPct.toFixed(1)}%)
-          </Text>
+          <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>Invested {ctx.money(E.investedTotal)}</Text>
+          <View style={{ paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999, backgroundColor: "rgba(255,255,255,0.16)" }}>
+            <Text style={{ color: ctx.T.heroText, fontSize: 11, fontWeight: "700" }}>
+              {gain >= 0 ? "▲ +" : "▼ "}{ctx.money(Math.abs(gain))} ({gainPct.toFixed(1)}%)
+            </Text>
+          </View>
         </View>
-        {valueByCurrency.filter((item) => item.currency !== E.currency).map((item) => <Text key={item.currency} style={[ctx.s.meta, { marginTop: 4 }]}>{item.currency}: {ctx.money(item.value, item.currency)} value · {ctx.money(item.invested, item.currency)} invested</Text>)}
-        {valueByCurrency.length > 0 && convertedPortfolio !== null && <Text style={[ctx.s.meta, { marginTop: 4 }]}>All holdings estimate: {ctx.money(convertedPortfolio, E.currency)} at saved rates</Text>}
+        {valueByCurrency.filter((item) => item.currency !== E.currency).map((item) => <Text key={item.currency} style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 4 }]}>{item.currency}: {ctx.money(item.value, item.currency)} value · {ctx.money(item.invested, item.currency)} invested</Text>)}
+        {valueByCurrency.length > 0 && convertedPortfolio !== null && <Text style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 4 }]}>All holdings estimate: {ctx.money(convertedPortfolio, E.currency)} at saved rates</Text>}
       </LinearGradient>
 
       <Section ctx={ctx} title="Asset breakdown" right={`${E.assets.filter((a) => a.currency === E.currency).length} ${E.currency} assets`} onPress={() => E.setSubpage("Portfolio breakdown")} />
       <Glass ctx={ctx} style={ctx.s.card}>
         {byType.length ? byType.map(([type, v]) => (
           <Pressable key={type} style={ctx.s.row} onPress={() => E.setSubpage("Portfolio breakdown")}>
-            <View style={ctx.s.rowIcon}><Coins size={15} color={ctx.T.gold} /></View>
+            <View style={ctx.s.rowIcon}><Coins size={15} color={ctx.T.link} /></View>
             <View style={{ flex: 1 }}>
               <Text style={ctx.s.title}>{type}</Text>
               <Text style={ctx.s.meta}>{v.count} holding{v.count === 1 ? "" : "s"} · cost {ctx.money(v.invested)}</Text>
             </View>
             <View style={{ alignItems: "flex-end" }}>
               <Text style={ctx.s.value}>{ctx.money(v.value)}</Text>
-              <Text style={{ color: v.value >= v.invested ? ctx.T.mint : ctx.T.coral, fontSize: 9, fontWeight: "700" }}>
+              <Text style={{ color: v.value >= v.invested ? ctx.T.link : ctx.T.text, fontSize: 10, fontWeight: "700" }}>
                 {v.invested ? (((v.value - v.invested) / v.invested) * 100).toFixed(1) : "0"}%
               </Text>
             </View>
@@ -73,8 +75,8 @@ export function InvestTab({ E, ctx }: ScreenProps) {
           const g = a.value - a.invested;
           return (
             <Row key={a.id} ctx={ctx} title={a.name} sub={`${a.type} · invested ${ctx.money(a.invested, a.currency)}`} amount={ctx.money(a.value, a.currency)}
-              color={g >= 0 ? ctx.T.mint : ctx.T.coral} icon={TrendingUp}
-              right={<Badge ctx={ctx} label={`${g >= 0 ? "+" : ""}${a.invested ? ((g / a.invested) * 100).toFixed(1) : "0"}%`} color={g >= 0 ? ctx.T.mint : ctx.T.coral} />}
+              color={g >= 0 ? ctx.T.link : ctx.T.text} icon={TrendingUp}
+              right={<Badge ctx={ctx} label={`${g >= 0 ? "+" : ""}${a.invested ? ((g / a.invested) * 100).toFixed(1) : "0"}%`} color={g >= 0 ? ctx.T.emerald : ctx.T.text} />}
               onPress={() => { E.setSelected(a); E.setSubpage("Investment detail"); }} />
           );
         })}
@@ -130,21 +132,21 @@ export function InvestmentDetailScreen({ E, ctx }: ScreenProps) {
       <Header ctx={ctx} title={a.name} sub={`${a.type} · manual valuation`} />
       <Glass ctx={ctx}>
         <Text style={ctx.s.meta}>Current value</Text>
-        <Text style={[ctx.s.statBig, { color: ctx.T.mint }]}>{ctx.money(a.value, a.currency)}</Text>
-        <Bar ctx={ctx} value={a.invested ? Math.min(100, (a.value / a.invested) * 100) : 100} color={gain >= 0 ? ctx.T.mint : ctx.T.coral} />
+        <Text style={[ctx.s.statBig, { color: ctx.T.link }]}>{ctx.money(a.value, a.currency)}</Text>
+        <Bar ctx={ctx} value={a.invested ? Math.min(100, (a.value / a.invested) * 100) : 100} color={gain >= 0 ? ctx.T.emerald : ctx.T.text} />
           <Text style={[ctx.s.meta, { marginTop: 6 }]}>
           {gain >= 0 ? "Gain" : "Loss"} {ctx.money(Math.abs(gain), a.currency)} ({a.invested ? ((gain / a.invested) * 100).toFixed(2) : "0"}%)
         </Text>
         <View style={{ marginTop: 14 }}>
           <Row ctx={ctx} title="Invested" sub="Total principal" amount={ctx.money(a.invested, a.currency)} icon={Landmark} />
-          <Row ctx={ctx} title="Gain / loss" sub="Value minus invested" amount={(gain >= 0 ? "+" : "−") + ctx.money(Math.abs(gain), a.currency)} color={gain >= 0 ? ctx.T.mint : ctx.T.coral} />
+          <Row ctx={ctx} title="Gain / loss" sub="Value minus invested" amount={(gain >= 0 ? "+" : "−") + ctx.money(Math.abs(gain), a.currency)} color={gain >= 0 ? ctx.T.link : ctx.T.text} />
         </View>
         <View style={{ flexDirection: "row", gap: 8, marginTop: 14 }}>
           <Pressable style={[ctx.s.save, { flex: 1, justifyContent: "center", gap: 5, flexDirection: "row", marginTop: 0 }]} onPress={() => setLogging((v) => !v)}>
             <PlusCircle size={14} color={ctx.T.primaryBtnText} /><Text style={ctx.s.saveText}>Log activity</Text>
           </Pressable>
           <Pressable style={[ctx.s.deleteButton, { marginTop: 0, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" }]} onPress={() => E.deleteAsset(a.id)}>
-            <Trash2 size={14} color={ctx.T.coral} />
+            <Trash2 size={14} color={ctx.T.text} />
           </Pressable>
         </View>
         {logging && (
@@ -166,7 +168,7 @@ export function InvestmentDetailScreen({ E, ctx }: ScreenProps) {
       <Section ctx={ctx} title="Activity log" right={`${txs.length} entries`} />
       <Glass ctx={ctx} style={ctx.s.card}>
         {txs.length ? txs.map((t) => (
-          <Row key={t.id} ctx={ctx} title={t.type.toUpperCase()} sub={ctx.fmtDate(t.date)} amount={(t.type === "sell" ? "−" : "+") + ctx.money(t.amount, t.currency || a.currency)} color={t.type === "sell" ? ctx.T.coral : ctx.T.mint} icon={TrendingUp} />
+          <Row key={t.id} ctx={ctx} title={t.type.toUpperCase()} sub={ctx.fmtDate(t.date)} amount={(t.type === "sell" ? "−" : "+") + ctx.money(t.amount, t.currency || a.currency)} color={t.type === "sell" ? ctx.T.text : ctx.T.link} icon={TrendingUp} />
         )) : <EmptyState ctx={ctx} text="No SIPs or buys logged for this asset yet." />}
       </Glass>
     </>
@@ -182,7 +184,7 @@ export function PortfolioBreakdownScreen({ E, ctx }: ScreenProps) {
       <Glass ctx={ctx} style={ctx.s.note}>
         <View style={ctx.s.herotop}>
           <Text style={ctx.s.meta}>Net worth including portfolio</Text>
-          <Text style={{ color: ctx.T.violet, fontSize: 13, fontWeight: "700" }}>{ctx.money(E.balance + E.portfolioValue + E.owed - E.owe)}</Text>
+          <Text style={{ color: ctx.T.link, fontSize: 13, fontWeight: "700" }}>{ctx.money(E.balance + E.portfolioValue + E.owed - E.owe)}</Text>
         </View>
         <Text style={[ctx.s.meta, { marginTop: 8 }]}>Liquid {ctx.money(E.balance)} + Invested {ctx.money(E.portfolioValue)} + Receivable {ctx.money(E.owed)} − Payable {ctx.money(E.owe)}</Text>
       </Glass>
@@ -194,7 +196,7 @@ export function PortfolioBreakdownScreen({ E, ctx }: ScreenProps) {
               <Text style={ctx.s.title}>{a.name}</Text>
               <Text style={ctx.s.value}>{E.portfolioValue ? Math.round((a.value / E.portfolioValue) * 100) : 0}%</Text>
             </View>
-            <Bar ctx={ctx} value={E.portfolioValue ? (a.value / E.portfolioValue) * 100 : 0} color={[ctx.T.violet, ctx.T.mint, ctx.T.gold, ctx.T.blue, ctx.T.pink][i % 5]} />
+            <Bar ctx={ctx} value={E.portfolioValue ? (a.value / E.portfolioValue) * 100 : 0} color={i % 2 === 0 ? ctx.T.emerald : ctx.T.text} />
             <Text style={[ctx.s.meta, { marginTop: 5 }]}>{a.type} · {ctx.money(a.value, a.currency)} · {a.value >= a.invested ? "+" : "−"}{ctx.money(Math.abs(a.value - a.invested), a.currency)}</Text>
           </View>
         ))}

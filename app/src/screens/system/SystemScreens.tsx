@@ -92,7 +92,7 @@ export function NotificationsScreen({ E, ctx }: ScreenProps) {
       <Glass ctx={ctx} style={ctx.s.card}>
         {alerts.length ? alerts.map((a) => (
           <View key={a.id} style={ctx.s.cat}>
-            <View style={ctx.s.herotop}><Text style={ctx.s.title}>{a.title}</Text><Badge ctx={ctx} label={a.tone === "coral" ? "Urgent" : a.tone === "gold" ? "Soon" : "Info"} color={ctx.T[a.tone]} /></View>
+            <View style={ctx.s.herotop}><Text style={ctx.s.title}>{a.title}</Text><Badge ctx={ctx} label={a.tone === "coral" ? "Urgent" : a.tone === "gold" ? "Soon" : "Info"} color={a.tone === "coral" ? ctx.T.text : a.tone === "gold" ? ctx.T.text : ctx.T.emerald} /></View>
             <Text style={[ctx.s.meta, { marginTop: 5, lineHeight: 15 }]}>{a.body}</Text>
           </View>
         )) : <EmptyState ctx={ctx} text="All clear — nothing needs your attention." />}
@@ -164,13 +164,13 @@ export function SettingsScreen({ E, ctx }: ScreenProps) {
     <>
       <Header ctx={ctx} title="Profile & settings" sub="Your account, preferences and privacy." />
       <Glass ctx={ctx} style={ctx.s.profileCard}>
-        <View style={ctx.s.profileAvatar}><Text style={{ color: ctx.T.mint, fontWeight: "700", fontSize: 15 }}>{E.profile?.fullName.slice(0, 1).toUpperCase()}</Text></View>
+        <View style={ctx.s.profileAvatar}><Text style={{ color: ctx.T.whiteInk, fontWeight: "700", fontSize: 15 }}>{E.profile?.fullName.slice(0, 1).toUpperCase()}</Text></View>
         <View style={{ flex: 1 }}>
           <Text style={[ctx.s.title, { fontSize: 13 }]}>{E.profile?.fullName}</Text>
           <Text style={ctx.s.meta}>{E.profile?.email} · {E.profile?.phone}</Text>
         </View>
-        <Badge ctx={ctx} label={E.cloud ? "SERVER" : "API OFF"} color={E.cloud ? ctx.T.mint : ctx.T.gold} />
-        <Pressable style={ctx.s.pay} onPress={() => setEditingProfile((v) => !v)}><Text style={{ color: ctx.T.mint, fontSize: 9, fontWeight: "700" }}>{editingProfile ? "Close" : "Edit"}</Text></Pressable>
+        <Badge ctx={ctx} label={E.cloud ? "SERVER" : "API OFF"} color={E.cloud ? ctx.T.emerald : ctx.T.text} />
+        <Pressable style={ctx.s.pay} onPress={() => setEditingProfile((v) => !v)}><Text style={{ color: ctx.T.whiteInk, fontSize: 10, fontWeight: "700" }}>{editingProfile ? "Close" : "Edit"}</Text></Pressable>
       </Glass>
       {editingProfile && <Glass ctx={ctx} style={ctx.s.card}>
         <Field ctx={ctx} label="Full name" value={fullName} onChangeText={setFullName} />
@@ -180,9 +180,9 @@ export function SettingsScreen({ E, ctx }: ScreenProps) {
       <Section ctx={ctx} title="Preferences" />
       <Glass ctx={ctx} style={ctx.s.card}>
         <View style={ctx.s.row}>
-          <View style={ctx.s.rowIcon}>{darkMode ? <Moon size={15} color={ctx.T.violet} /> : <Sun size={15} color={ctx.T.gold} />}</View>
+          <View style={ctx.s.rowIcon}>{darkMode ? <Moon size={15} color={ctx.T.link} /> : <Sun size={15} color={ctx.T.link} />}</View>
           <View style={{ flex: 1 }}><Text style={ctx.s.title}>Appearance</Text><Text style={ctx.s.meta}>Liquid Glass {E.themeName} mode</Text></View>
-          <Pressable style={ctx.s.pay} onPress={E.toggleTheme}><Text style={{ color: ctx.T.mint, fontSize: 9, fontWeight: "700" }}>{darkMode ? "Switch to light" : "Switch to dark"}</Text></Pressable>
+          <Pressable style={ctx.s.pay} onPress={E.toggleTheme}><Text style={{ color: ctx.T.whiteInk, fontSize: 10, fontWeight: "700" }}>{darkMode ? "Switch to light" : "Switch to dark"}</Text></Pressable>
         </View>
         <View style={ctx.s.cat}>
           <Text style={[ctx.s.meta, { marginBottom: 6 }]}>Currency</Text>
@@ -231,7 +231,7 @@ export function SettingsScreen({ E, ctx }: ScreenProps) {
         <Row ctx={ctx} title="Smart alerts" sub="Bills, dues and goal warnings" amount="" icon={Bell} onPress={() => E.setSubpage("Notifications")} />
         <Row ctx={ctx} title="Manage accounts" sub="Balances and connection options" amount="" icon={Settings} onPress={() => { E.setTab("Spend"); E.setSubpage("Accounts"); }} />
         <View style={ctx.s.securityNote}>
-          <ShieldCheck size={16} color={ctx.T.mint} />
+          <ShieldCheck size={16} color={ctx.T.link} />
           <Text style={[ctx.s.meta, { flex: 1, lineHeight: 15 }]}>
             {E.cloud ? "Your requests use a signed-in account. The backend scopes database queries to your user ID; keep API and Supabase service keys on the server." : "Connect to the Supabase backed API to use and save your financial workspace."}
           </Text>
@@ -244,7 +244,7 @@ export function SettingsScreen({ E, ctx }: ScreenProps) {
         "Your account will be locked immediately. Sign in within 7 days to cancel; after that, account data is permanently deleted.",
         [{ text: "Cancel", style: "cancel" }, { text: "Schedule deletion", style: "destructive", onPress: () => { void E.deleteAccount(); } }],
       )}>
-        <Text style={{ color: ctx.T.coral, fontSize: 11, fontWeight: "700" }}>Delete account · 7-day recovery</Text>
+        <Text style={{ color: ctx.T.text, fontSize: 11, fontWeight: "700" }}>Delete account · 7-day recovery</Text>
       </Pressable>
     </>
   );
@@ -294,12 +294,12 @@ export function SubscriptionScreen({ E, ctx }: ScreenProps) {
       <Header ctx={ctx} title="Plans for your money" sub="Individual plans that grow with your finance workspace." />
       <Glass ctx={ctx} style={ctx.s.card}>
         <View style={ctx.s.herotop}>
-          <View style={ctx.s.rowIcon}><CreditCard size={17} color={ctx.T.mint} /></View>
+          <View style={ctx.s.rowIcon}><CreditCard size={17} color={ctx.T.link} /></View>
           <View style={{ flex: 1 }}>
             <Text style={ctx.s.title}>Your current plan</Text>
             <Text style={ctx.s.meta}>{subscription.plan.toUpperCase()} · {subscription.status || "active"}{subscription.current_period_end ? ` · renews ${ctx.fmtDate(String(subscription.current_period_end).slice(0, 10))}` : ""}</Text>
           </View>
-          <Badge ctx={ctx} label={E.cloud ? "ACTIVE" : "API OFF"} color={E.cloud ? ctx.T.mint : ctx.T.gold} />
+          <Badge ctx={ctx} label={E.cloud ? "ACTIVE" : "API OFF"} color={E.cloud ? ctx.T.emerald : ctx.T.text} />
         </View>
         {loading && <Text style={ctx.s.help}>Loading your plans…</Text>}
         {!E.cloud && <Text style={ctx.s.help}>Connect to the Supabase backed API to load or change your plan.</Text>}
@@ -321,7 +321,7 @@ export function SubscriptionScreen({ E, ctx }: ScreenProps) {
             {!!plan.limits && <Text style={[ctx.s.meta, { marginTop: 8 }]}>{plan.limits.accounts == null ? "Unlimited" : plan.limits.accounts} accounts · {plan.limits.goals == null ? "Unlimited" : plan.limits.goals} goals</Text>}
             <View style={{ marginTop: 12, gap: 8 }}>
               {plan.features.map((feature) => <View key={feature} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-                <Check size={14} color={ctx.T.mint} style={{ marginTop: 1 }} />
+                <Check size={14} color={ctx.T.link} style={{ marginTop: 1 }} />
                 <Text style={[ctx.s.meta, { flex: 1, lineHeight: 17 }]}>{feature}</Text>
               </View>)}
             </View>
@@ -347,9 +347,9 @@ export function SubscriptionScreen({ E, ctx }: ScreenProps) {
           [Sparkles, "Paid billing tools", "Secure checkout, renewals, receipts and plan management"],
         ].map(([Icon, title, description]: any[]) => (
           <View key={title} style={ctx.s.row}>
-            <View style={ctx.s.rowIcon}><Icon size={16} color={ctx.T.violet} /></View>
+            <View style={ctx.s.rowIcon}><Icon size={16} color={ctx.T.link} /></View>
             <View style={{ flex: 1 }}><Text style={ctx.s.title}>{title}</Text><Text style={[ctx.s.meta, { marginTop: 2 }]}>{description}</Text></View>
-            <Badge ctx={ctx} label="PLANNED" color={ctx.T.gold} />
+            <Badge ctx={ctx} label="PLANNED" color={ctx.T.text} />
           </View>
         ))}
       </Glass>
@@ -463,7 +463,7 @@ export function DataScreen({ E, ctx }: ScreenProps) {
               </>}
             </View>;
           })}
-          {csvPreview.accepted.length > csvVisibleCount && <Pressable accessibilityRole="button" style={[ctx.s.ghostBtn, { alignSelf: "center", marginTop: 8 }]} onPress={() => setCsvVisibleCount((count) => count + 20)}><Text style={{ color: ctx.T.mint, fontSize: 11, fontWeight: "700" }}>Review 20 more rows</Text></Pressable>}
+          {csvPreview.accepted.length > csvVisibleCount && <Pressable accessibilityRole="button" style={[ctx.s.ghostBtn, { alignSelf: "center", marginTop: 8 }]} onPress={() => setCsvVisibleCount((count) => count + 20)}><Text style={{ color: ctx.T.link, fontSize: 11, fontWeight: "700" }}>Review 20 more rows</Text></Pressable>}
           <View style={{ marginTop: 10 }}><PrimaryButton ctx={ctx} label={csvBusy ? "Importing…" : `Import ${csvPreview.accepted.length} valid rows`} onPress={() => { void importCsv(); }} disabled={csvBusy || !E.cloud || !E.accounts.length || !csvPreview.accepted.length} /></View>
         </>}
         {!!csvStatus && <Text accessibilityLiveRegion="polite" style={[ctx.s.help, { marginTop: 8 }]}>{csvStatus}</Text>}
@@ -544,14 +544,14 @@ export function ReportsScreen({ E, ctx }: ScreenProps) {
     <>
       <Header ctx={ctx} title="Reports" sub="Cash-flow insight for this month." />
       <View style={ctx.s.stats}>
-        <Glass ctx={ctx} style={ctx.s.stat}><Text style={ctx.s.meta}>Income</Text><Text style={[ctx.s.statValue, { color: ctx.T.mint, fontSize: 14 }]}>{ctx.money(E.income)}</Text></Glass>
-        <Glass ctx={ctx} style={ctx.s.stat}><Text style={ctx.s.meta}>Expenses</Text><Text style={[ctx.s.statValue, { color: ctx.T.coral, fontSize: 14 }]}>{ctx.money(E.spent)}</Text></Glass>
-        <Glass ctx={ctx} style={ctx.s.stat}><Text style={ctx.s.meta}>Net flow</Text><Text style={[ctx.s.statValue, { color: net >= 0 ? ctx.T.mint : ctx.T.coral, fontSize: 14 }]}>{ctx.money(net)}</Text></Glass>
+        <Glass ctx={ctx} style={ctx.s.stat}><Text style={ctx.s.meta}>Income</Text><Text style={[ctx.s.statValue, { color: ctx.T.link, fontSize: 14 }]}>{ctx.money(E.income)}</Text></Glass>
+        <Glass ctx={ctx} style={ctx.s.stat}><Text style={ctx.s.meta}>Expenses</Text><Text style={[ctx.s.statValue, { color: ctx.T.text, fontSize: 14 }]}>{ctx.money(E.spent)}</Text></Glass>
+        <Glass ctx={ctx} style={ctx.s.stat}><Text style={ctx.s.meta}>Net flow</Text><Text style={[ctx.s.statValue, { color: net >= 0 ? ctx.T.link : ctx.T.text, fontSize: 14 }]}>{ctx.money(net)}</Text></Glass>
       </View>
       <Glass ctx={ctx} style={ctx.s.note}>
         <Text style={ctx.s.meta}>Savings rate</Text>
         <Text style={ctx.s.statBig}>{rate}%</Text>
-        <Bar ctx={ctx} value={Math.max(0, rate)} color={ctx.T.violet} />
+        <Bar ctx={ctx} value={Math.max(0, rate)} color={ctx.T.emerald} />
         <Text style={[ctx.s.help, { marginTop: 8 }]}>Recurring bills consume another {ctx.money(Math.round(E.monthlyBills))}/mo before goals start.</Text>
         {spendingChange !== null && <Text style={[ctx.s.help, { marginTop: 7 }]}>Spending is {Math.abs(spendingChange)}% {spendingChange > 0 ? "higher" : spendingChange < 0 ? "lower" : "unchanged"} than last month ({ctx.money(previousSpend, E.currency)}). {previousSpendRates.length && previousSpendRates.every((item) => item.rate !== null) ? "Both periods use saved rates." : "This comparison includes only reporting-currency transactions because a rate is missing."}</Text>}
         {!!E.convertedMonthSummary && <Text style={[ctx.s.help, { marginTop: 7 }]}>Across currencies, recorded expenses total {ctx.money(E.convertedMonthSummary.spent, E.currency)} and recorded income totals {ctx.money(E.convertedMonthSummary.income, E.currency)} using saved rates.</Text>}
@@ -566,7 +566,7 @@ export function ReportsScreen({ E, ctx }: ScreenProps) {
         {E.catTotals.length ? E.catTotals.map(([c, v], i) => (
           <View key={c} style={ctx.s.cat}>
             <View style={ctx.s.herotop}><Text style={ctx.s.title}>{c}</Text><Text style={ctx.s.value}>{ctx.money(v)}</Text></View>
-            <Bar ctx={ctx} value={E.categoryCurrencySpent ? (v / E.categoryCurrencySpent) * 100 : 0} color={[ctx.T.violet, ctx.T.mint, ctx.T.gold, ctx.T.blue, ctx.T.pink][i % 5]} />
+            <Bar ctx={ctx} value={E.categoryCurrencySpent ? (v / E.categoryCurrencySpent) * 100 : 0} color={i % 2 === 0 ? ctx.T.emerald : ctx.T.text} />
           </View>
         )) : <EmptyState ctx={ctx} text="No expenses recorded this month." />}
       </Glass>
@@ -603,10 +603,10 @@ export function BudgetsScreen({ E, ctx }: ScreenProps) {
       <Glass ctx={ctx} style={ctx.s.note}>
         <View style={ctx.s.herotop}>
           <Text style={ctx.s.meta}>Spending vs income</Text>
-          {E.income > 0 && <Badge ctx={ctx} label={`${Math.round(spentPct)}% of income`} color={net >= 0 ? ctx.T.mint : ctx.T.coral} />}
+          {E.income > 0 && <Badge ctx={ctx} label={`${Math.round(spentPct)}% of income`} color={net >= 0 ? ctx.T.emerald : ctx.T.text} />}
         </View>
         <Text style={ctx.s.statBig}>{ctx.money(E.spent, E.currency)} <Text style={ctx.s.meta}>spent in {E.currency}</Text></Text>
-        <Bar ctx={ctx} value={spentPct} color={net >= 0 ? ctx.T.mint : ctx.T.coral} />
+        <Bar ctx={ctx} value={spentPct} color={net >= 0 ? ctx.T.emerald : ctx.T.text} />
         <Text style={[ctx.s.help, { marginTop: 8 }]}>{E.income > 0 ? `${ctx.money(net, E.currency)} net cash flow from ${ctx.money(E.income, E.currency)} income.` : "Record income to compare spending against it."}</Text>
         {currencyTotals.filter((x) => x.currency !== E.currency).map((x) => <Text key={x.currency} style={[ctx.s.meta, { marginTop: 5 }]}>{x.currency}: {ctx.money(x.spent, x.currency)} spent · {ctx.money(x.income, x.currency)} income</Text>)}
       </Glass>
@@ -630,8 +630,8 @@ export function BudgetsScreen({ E, ctx }: ScreenProps) {
           return <View key={budget.id} style={ctx.s.cat}>
             <View style={ctx.s.herotop}><Text style={ctx.s.title}>{budget.category}</Text><Text style={ctx.s.value}>{ctx.money(remaining, budget.currency)} left</Text></View>
             <Text style={ctx.s.meta}>{ctx.money(budget.spent, budget.currency)} spent of {ctx.money(available, budget.currency)} · {budget.rollover_enabled ? "rollover on" : "no rollover"}</Text>
-            <Bar ctx={ctx} value={available > 0 ? (budget.spent / available) * 100 : 0} color={remaining >= 0 ? ctx.T.mint : ctx.T.coral} />
-            {percent >= 80 && <Text style={[ctx.s.meta, { marginTop: 5, color: remaining < 0 ? ctx.T.coral : ctx.T.gold }]}>{remaining < 0 ? `Over by ${ctx.money(Math.abs(remaining), budget.currency)} · ${Math.round(percent)}% used` : `${Math.round(percent)}% used · ${ctx.money(remaining, budget.currency)} remains`}</Text>}
+            <Bar ctx={ctx} value={available > 0 ? (budget.spent / available) * 100 : 0} color={remaining >= 0 ? ctx.T.emerald : ctx.T.text} />
+            {percent >= 80 && <Text style={[ctx.s.meta, { marginTop: 5, color: ctx.T.text }]}>{remaining < 0 ? `Over by ${ctx.money(Math.abs(remaining), budget.currency)} · ${Math.round(percent)}% used` : `${Math.round(percent)}% used · ${ctx.money(remaining, budget.currency)} remains`}</Text>}
           </View>;
         })}
         {!rows.length && <EmptyState ctx={ctx} text="No budgets for this month yet. Add one above." />}

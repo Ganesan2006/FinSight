@@ -27,13 +27,13 @@ export function DueTab({ E, ctx }: ScreenProps) {
       <View style={ctx.s.stats}>
         <Glass ctx={ctx} style={ctx.s.dues}>
           <Text style={ctx.s.meta}>You owe</Text>
-          <Text style={[ctx.s.statBig, { color: ctx.T.coral }]}>{ctx.money(E.owe, E.currency)}</Text>
+          <Text style={[ctx.s.statBig, { color: ctx.T.text }]}>{ctx.money(E.owe, E.currency)}</Text>
           <Text style={[ctx.s.meta, { marginTop: 6 }]}>{youOwe.length} open records</Text>
           {oweByCurrency.filter((item) => item.currency !== E.currency).map((item) => <Text key={item.currency} style={[ctx.s.meta, { marginTop: 3 }]}>{item.currency}: {ctx.money(item.amount, item.currency)} owed</Text>)}
         </Glass>
         <Glass ctx={ctx} style={ctx.s.dues}>
           <Text style={ctx.s.meta}>Others owe you</Text>
-          <Text style={[ctx.s.statBig, { color: ctx.T.mint }]}>{ctx.money(E.owed, E.currency)}</Text>
+          <Text style={[ctx.s.statBig, { color: ctx.T.link }]}>{ctx.money(E.owed, E.currency)}</Text>
           <Text style={[ctx.s.meta, { marginTop: 6 }]}>{owedToYou.length} open records</Text>
           {owedByCurrency.filter((item) => item.currency !== E.currency).map((item) => <Text key={item.currency} style={[ctx.s.meta, { marginTop: 3 }]}>{item.currency}: {ctx.money(item.amount, item.currency)} to collect</Text>)}
         </Glass>
@@ -65,9 +65,9 @@ function DueRow({ ctx, E, d }: { ctx: ScreenProps["ctx"]; E: ScreenProps["E"]; d
       title={d.person}
       sub={`${ctx.fmtDate(d.date)} · ${ctx.money(d.paid, d.currency)} of ${ctx.money(d.amount, d.currency)} settled`}
       amount={ctx.money(remaining, d.currency)}
-      color={d.direction === "i_owe" ? ctx.T.coral : ctx.T.mint}
+      color={d.direction === "i_owe" ? ctx.T.text : ctx.T.link}
       icon={HandCoins}
-      right={overdue ? <Badge ctx={ctx} label="Overdue" color={ctx.T.coral} /> : undefined}
+      right={overdue ? <Badge ctx={ctx} label="Overdue" color={ctx.T.text} /> : undefined}
       onPress={() => { E.setSelected(d); E.setSubpage("Due detail"); }}
     />
   );
@@ -127,8 +127,8 @@ export function DueDetailScreen({ E, ctx }: ScreenProps) {
       <Header ctx={ctx} title={d.person} sub={d.direction === "i_owe" ? "Money you owe someone" : "Money owed to you"} />
       <Glass ctx={ctx}>
         <Text style={ctx.s.meta}>{d.direction === "i_owe" ? "Remaining you owe" : "Remaining to collect"}</Text>
-        <Text style={[ctx.s.statBig, { color: d.direction === "i_owe" ? ctx.T.coral : ctx.T.mint }]}>{ctx.money(remaining, d.currency)}</Text>
-        <Bar ctx={ctx} value={d.amount ? (d.paid / d.amount) * 100 : 0} color={ctx.T.violet} />
+        <Text style={[ctx.s.statBig, { color: d.direction === "i_owe" ? ctx.T.text : ctx.T.link }]}>{ctx.money(remaining, d.currency)}</Text>
+        <Bar ctx={ctx} value={d.amount ? (d.paid / d.amount) * 100 : 0} color={ctx.T.emerald} />
         <Text style={[ctx.s.meta, { marginTop: 6 }]}>{Math.round(d.amount ? (d.paid / d.amount) * 100 : 0)}% settled · {ctx.money(d.paid, d.currency)} of {ctx.money(d.amount, d.currency)}</Text>
         <View style={{ marginTop: 14 }}>
           <Row ctx={ctx} title="Total amount" sub="Original agreement" amount={ctx.money(d.amount, d.currency)} icon={ArrowLeftRight} />
@@ -142,7 +142,7 @@ export function DueDetailScreen({ E, ctx }: ScreenProps) {
               <HandCoins size={14} color={ctx.T.primaryBtnText} /><Text style={ctx.s.saveText}>Record payment</Text>
             </Pressable>
             <Pressable style={[ctx.s.deleteButton, { marginTop: 0, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" }]} onPress={() => E.deleteDue(d.id)}>
-              <Trash2 size={14} color={ctx.T.coral} />
+              <Trash2 size={14} color={ctx.T.text} />
             </Pressable>
           </View>
         ) : (
@@ -158,7 +158,7 @@ export function DueDetailScreen({ E, ctx }: ScreenProps) {
       <Section ctx={ctx} title="Payment history" right={`${history.length} entries`} />
       <Glass ctx={ctx} style={ctx.s.card}>
         {history.length ? history.map((p) => (
-          <Row key={p.id} ctx={ctx} title={p.note || "Payment"} sub={ctx.fmtDate(p.date)} amount={(d.direction === "i_owe" ? "−" : "+") + ctx.money(p.amount, p.currency || d.currency)} color={ctx.T.mint} icon={CheckCircle2} />
+          <Row key={p.id} ctx={ctx} title={p.note || "Payment"} sub={ctx.fmtDate(p.date)} amount={(d.direction === "i_owe" ? "−" : "+") + ctx.money(p.amount, p.currency || d.currency)} color={ctx.T.link} icon={CheckCircle2} />
         )) : <EmptyState ctx={ctx} text="No payments logged against this due yet." />}
       </Glass>
     </>

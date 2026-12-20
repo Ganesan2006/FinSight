@@ -467,7 +467,7 @@ export function SmsReviewList({
     <>
       {smsBusy && (
         <View accessibilityRole="progressbar" style={{ flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 }}>
-          <WebSpinner label="Scanning payment messages" color={ctx.T.mint} />
+          <WebSpinner label="Scanning payment messages" color={ctx.T.emerald} />
           <Text style={ctx.s.meta}>{smsMessage || "Filtering and parsing payment alerts…"}</Text>
         </View>
       )}
@@ -614,7 +614,7 @@ export function SmsReviewList({
       {!!smsMessage && !smsBusy && <Text accessibilityLiveRegion="polite" style={[ctx.s.help, { marginTop: 8 }]}>{smsMessage}</Text>}
       {hasMoreOlderSms && scanOlderSms && !smsBusy && (
         <Pressable accessibilityRole="button" style={[ctx.s.ghostBtn, { marginTop: 8 }]} onPress={() => { void scanOlderSms(); }}>
-          <Text style={{ color: ctx.T.mint, fontSize: 11, fontWeight: "700" }}>Scan older SMS</Text>
+          <Text style={{ color: ctx.T.link, fontSize: 11, fontWeight: "700" }}>Scan older SMS</Text>
         </Pressable>
       )}
     </>
