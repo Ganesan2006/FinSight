@@ -35,54 +35,59 @@ export function InvestTab({ E, ctx }: ScreenProps) {
   return (
     <>
       <Header ctx={ctx} title="Your portfolio" sub="Small steps, long horizons." />
-      <LinearGradient colors={ctx.T.investGrad} style={ctx.s.hero}>
-        <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>{`Portfolio value · ${E.currency}`}</Text>
-        <Text style={ctx.s.big}>{ctx.money(E.portfolioValue)}</Text>
-        <View style={ctx.s.herotop}>
-          <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>Invested {ctx.money(E.investedTotal)}</Text>
-          <View style={{ paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999, backgroundColor: "rgba(255,255,255,0.16)" }}>
-            <Text style={{ color: ctx.T.heroText, fontSize: 11, fontWeight: "700" }}>
-              {gain >= 0 ? "▲ +" : "▼ "}{ctx.money(Math.abs(gain))} ({gainPct.toFixed(1)}%)
-            </Text>
-          </View>
+      <View style={ctx.s.bentoRow}>
+        <View style={ctx.s.bentoCol}>
+          <LinearGradient colors={ctx.T.investGrad} style={ctx.s.hero}>
+            <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>{`Portfolio value · ${E.currency}`}</Text>
+            <Text adjustsFontSizeToFit numberOfLines={1} style={ctx.s.big}>{ctx.money(E.portfolioValue)}</Text>
+            <View style={ctx.s.herotop}>
+              <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>Invested {ctx.money(E.investedTotal)}</Text>
+              <View style={{ paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999, backgroundColor: "rgba(255,255,255,0.16)" }}>
+                <Text style={{ color: ctx.T.heroText, fontSize: 11, fontWeight: "700" }}>
+                  {gain >= 0 ? "▲ +" : "▼ "}{ctx.money(Math.abs(gain))} ({gainPct.toFixed(1)}%)
+                </Text>
+              </View>
+            </View>
+            {valueByCurrency.filter((item) => item.currency !== E.currency).map((item) => <Text key={item.currency} style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 4 }]}>{item.currency}: {ctx.money(item.value, item.currency)} value · {ctx.money(item.invested, item.currency)} invested</Text>)}
+            {valueByCurrency.length > 0 && convertedPortfolio !== null && <Text style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 4 }]}>All holdings estimate: {ctx.money(convertedPortfolio, E.currency)} at saved rates</Text>}
+          </LinearGradient>
+
+          <Section ctx={ctx} title="Asset breakdown" right={`${E.assets.filter((a) => a.currency === E.currency).length} ${E.currency} assets`} onPress={() => E.setSubpage("Portfolio breakdown")} />
+          <Glass ctx={ctx} style={ctx.s.card}>
+            {byType.length ? byType.map(([type, v]) => (
+              <Pressable key={type} style={ctx.s.row} onPress={() => E.setSubpage("Portfolio breakdown")}>
+                <View style={ctx.s.rowIcon}><Coins size={15} color={ctx.T.link} /></View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={ctx.s.title}>{type}</Text>
+                  <Text style={ctx.s.meta}>{v.count} holding{v.count === 1 ? "" : "s"} · cost {ctx.money(v.invested)}</Text>
+                </View>
+                <View style={{ alignItems: "flex-end", flexShrink: 0 }}>
+                  <Text style={ctx.s.value}>{ctx.money(v.value)}</Text>
+                  <Text style={{ color: v.value >= v.invested ? ctx.T.link : ctx.T.text, fontSize: 10, fontWeight: "700" }}>
+                    {v.invested ? (((v.value - v.invested) / v.invested) * 100).toFixed(1) : "0"}%
+                  </Text>
+                </View>
+              </Pressable>
+            )) : <EmptyState ctx={ctx} text={E.assets.length ? `No assets are denominated in ${E.currency}. Other currencies are listed under Holdings.` : "Add your first investment with Quick Add."} />}
+          </Glass>
         </View>
-        {valueByCurrency.filter((item) => item.currency !== E.currency).map((item) => <Text key={item.currency} style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 4 }]}>{item.currency}: {ctx.money(item.value, item.currency)} value · {ctx.money(item.invested, item.currency)} invested</Text>)}
-        {valueByCurrency.length > 0 && convertedPortfolio !== null && <Text style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 4 }]}>All holdings estimate: {ctx.money(convertedPortfolio, E.currency)} at saved rates</Text>}
-      </LinearGradient>
-
-      <Section ctx={ctx} title="Asset breakdown" right={`${E.assets.filter((a) => a.currency === E.currency).length} ${E.currency} assets`} onPress={() => E.setSubpage("Portfolio breakdown")} />
-      <Glass ctx={ctx} style={ctx.s.card}>
-        {byType.length ? byType.map(([type, v]) => (
-          <Pressable key={type} style={ctx.s.row} onPress={() => E.setSubpage("Portfolio breakdown")}>
-            <View style={ctx.s.rowIcon}><Coins size={15} color={ctx.T.link} /></View>
-            <View style={{ flex: 1 }}>
-              <Text style={ctx.s.title}>{type}</Text>
-              <Text style={ctx.s.meta}>{v.count} holding{v.count === 1 ? "" : "s"} · cost {ctx.money(v.invested)}</Text>
-            </View>
-            <View style={{ alignItems: "flex-end" }}>
-              <Text style={ctx.s.value}>{ctx.money(v.value)}</Text>
-              <Text style={{ color: v.value >= v.invested ? ctx.T.link : ctx.T.text, fontSize: 10, fontWeight: "700" }}>
-                {v.invested ? (((v.value - v.invested) / v.invested) * 100).toFixed(1) : "0"}%
-              </Text>
-            </View>
-          </Pressable>
-        )) : <EmptyState ctx={ctx} text={E.assets.length ? `No assets are denominated in ${E.currency}. Other currencies are listed under Holdings.` : "Add your first investment with Quick Add."} />}
-      </Glass>
-
-      <Section ctx={ctx} title="Holdings" right="Add" onPress={() => E.setSubpage("Add investment")} />
-      <Glass ctx={ctx} style={ctx.s.card}>
-        {E.assets.map((a) => {
-          const g = a.value - a.invested;
-          return (
-            <Row key={a.id} ctx={ctx} title={a.name} sub={`${a.type} · invested ${ctx.money(a.invested, a.currency)}`} amount={ctx.money(a.value, a.currency)}
-              color={g >= 0 ? ctx.T.link : ctx.T.text} icon={TrendingUp}
-              right={<Badge ctx={ctx} label={`${g >= 0 ? "+" : ""}${a.invested ? ((g / a.invested) * 100).toFixed(1) : "0"}%`} color={g >= 0 ? ctx.T.emerald : ctx.T.text} />}
-              onPress={() => { E.setSelected(a); E.setSubpage("Investment detail"); }} />
-          );
-        })}
-        {!E.assets.length && <EmptyState ctx={ctx} text="No assets tracked yet." />}
-      </Glass>
-      <Text style={ctx.s.help}>Values are updated manually — no live broker feed is connected in this build.</Text>
+        <View style={ctx.s.bentoCol}>
+          <Section ctx={ctx} title="Holdings" right="Add" onPress={() => E.setSubpage("Add investment")} />
+          <Glass ctx={ctx} style={ctx.s.card}>
+            {E.assets.map((a) => {
+              const g = a.value - a.invested;
+              return (
+                <Row key={a.id} ctx={ctx} title={a.name} sub={`${a.type} · invested ${ctx.money(a.invested, a.currency)}`} amount={ctx.money(a.value, a.currency)}
+                  color={g >= 0 ? ctx.T.link : ctx.T.text} icon={TrendingUp}
+                  right={<Badge ctx={ctx} label={`${g >= 0 ? "+" : ""}${a.invested ? ((g / a.invested) * 100).toFixed(1) : "0"}%`} color={g >= 0 ? ctx.T.emerald : ctx.T.text} />}
+                  onPress={() => { E.setSelected(a); E.setSubpage("Investment detail"); }} />
+              );
+            })}
+            {!E.assets.length && <EmptyState ctx={ctx} text="No assets tracked yet." />}
+          </Glass>
+          <Text style={ctx.s.help}>Values are updated manually — no live broker feed is connected in this build.</Text>
+        </View>
+      </View>
     </>
   );
 }

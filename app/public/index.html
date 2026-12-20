@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" content="#030104" />
     <title>Finance Copilot — FinSight</title>
@@ -54,19 +54,36 @@
       html,
       body {
         height: 100%;
+        min-height: 100dvh;
         margin: 0;
         background-color: var(--fs-canvas);
         color: var(--fs-ink);
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, sans-serif;
         -webkit-font-smoothing: antialiased;
+        overflow-wrap: break-word;
       }
       body {
         overflow: hidden;
+        padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
       }
       #root {
         display: flex;
-        height: 100%;
+        height: 100dvh;
+        min-height: 100dvh;
+        width: 100%;
         flex: 1;
+      }
+      img, video {
+        max-inline-size: 100%;
+        block-size: auto;
+      }
+      :where(a, code) {
+        overflow-wrap: anywhere;
+      }
+      @media (pointer: coarse) {
+        button, [role="button"], input, textarea, select {
+          min-height: 44px;
+        }
       }
     </style>
     <style id="finsight-modern-web">
@@ -134,9 +151,10 @@
         margin: auto;
         padding: 0;
         border: 1px solid rgba(255, 255, 255, 0.22);
-        border-radius: 28px;
-        width: min(500px, calc(100vw - 24px));
-        max-height: min(88dvh, 780px);
+        border-radius: clamp(20px, 4dvw, 28px);
+        width: min(540px, calc(100dvw - 20px));
+        max-height: min(88dvh, 800px);
+        padding-bottom: env(safe-area-inset-bottom, 0px);
         color: rgb(255, 255, 255);
         background:
           linear-gradient(165deg, rgba(20, 130, 81, 0.22), rgba(3, 1, 4, 0.92) 55%);
@@ -243,6 +261,7 @@
         inherits: false;
         initial-value: , fs-progress-dash 2.6s ease-in-out infinite;
       }
+      progress.fs-spinner:indeterminate::-webkit-progress-inner-element,
       progress.fs-spinner:indeterminate::-webkit-progress-bar,
       progress.fs-spinner:indeterminate::-webkit-progress-value,
       progress.fs-spinner:indeterminate::-moz-progress-bar {
@@ -253,15 +272,17 @@
         --_from: calc(90deg + var(--arc-start, 0deg));
         --_to: calc(90deg + var(--arc-end, 158deg));
         --size: 28px;
-        --thickness: 2.5px;
+        --thickness: 3px;
         --spinner-color: rgb(20, 130, 81);
-        --track-color: rgba(20, 130, 81, 0.18);
+        --track-color: rgba(20, 130, 81, 0.20);
         --spinner-duration: 1.3s;
         --_used-spinner-duration: var(--spinner-duration);
         position: relative;
         width: var(--size);
         height: var(--size);
+        border: 0;
         border-radius: 50%;
+        -webkit-appearance: none;
         appearance: none;
         background:
           conic-gradient(
@@ -270,27 +291,19 @@
             transparent 0
           )
           var(--track-color);
+        -webkit-mask-image: radial-gradient(
+          farthest-side,
+          transparent calc(100% - var(--thickness)),
+          #000 calc(100% - var(--thickness))
+        );
+        mask-image: radial-gradient(
+          farthest-side,
+          transparent calc(100% - var(--thickness)),
+          #000 calc(100% - var(--thickness))
+        );
         animation:
           fs-progress-spin var(--_used-spinner-duration) linear infinite
           var(--progress-dash-animation, );
-      }
-      @supports (background-clip: border-area) {
-        progress.fs-spinner:indeterminate {
-          background-clip: border-area;
-          border: var(--thickness) solid transparent;
-          background-origin: border-box;
-        }
-      }
-      @supports not (background-clip: border-area) {
-        progress.fs-spinner:indeterminate {
-          --clip-boundary: calc(100% - var(--thickness));
-          mask-image: radial-gradient(
-            farthest-side,
-            transparent var(--clip-boundary),
-            black var(--clip-boundary)
-          );
-          border: 0;
-        }
       }
       @media (forced-colors: active) {
         progress.fs-spinner:indeterminate {

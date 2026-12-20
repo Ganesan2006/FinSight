@@ -59,7 +59,9 @@ export function SpendTab({ E, ctx }: ScreenProps) {
   return (
     <>
       <Header ctx={ctx} title={first ? `Good morning, ${first}` : "Your finances"} sub={`Your money at a glance · ${monthName}`} />
-      <Glass ctx={ctx} style={{ marginBottom: 12, paddingVertical: 10, paddingHorizontal: 13 }}>
+      <View style={ctx.s.bentoRow}>
+        <View style={ctx.s.bentoCol}>
+          <Glass ctx={ctx} style={{ marginBottom: 12, paddingVertical: 10, paddingHorizontal: 13 }}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Quick thought catcher: capture an expense, income, due, or bill"
@@ -73,7 +75,7 @@ export function SpendTab({ E, ctx }: ScreenProps) {
             <Text style={ctx.s.title}>Catch a financial thought…</Text>
             <Text style={ctx.s.meta}>Type &ldquo;Coffee 180&rdquo; or &ldquo;Maya owes me 1500&rdquo;</Text>
           </View>
-          {Platform.OS === "web" && <Badge ctx={ctx} label="Alt+N" color={ctx.T.text} />}
+          {ctx.layout.isWide && <Badge ctx={ctx} label="Alt+N" color={ctx.T.text} />}
         </Pressable>
         {!!frequentThoughts.length && (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 9 }}>
@@ -102,7 +104,7 @@ export function SpendTab({ E, ctx }: ScreenProps) {
           <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>Available balance by currency</Text>
           <View style={ctx.s.secure}><ShieldCheck size={13} color={ctx.T.whiteInk} /><Text style={ctx.s.secureText}>PRIVATE</Text></View>
         </View>
-        {Object.entries(E.balanceByCurrency).length ? Object.entries(E.balanceByCurrency).map(([code, value]: [string, number]) => <Text key={code} style={ctx.s.big}>{ctx.money(value, code)}</Text>) : <Text style={ctx.s.big}>{ctx.money(0, E.currency)}</Text>}
+        {Object.entries(E.balanceByCurrency).length ? Object.entries(E.balanceByCurrency).map(([code, value]: [string, number]) => <Text key={code} adjustsFontSizeToFit numberOfLines={1} style={ctx.s.big}>{ctx.money(value, code)}</Text>) : <Text adjustsFontSizeToFit numberOfLines={1} style={ctx.s.big}>{ctx.money(0, E.currency)}</Text>}
         <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>● Across {E.accounts.length} account{E.accounts.length === 1 ? "" : "s"} · updated today</Text>
         {E.convertedBalanceTotal !== null
           ? <Text style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 4 }]}>Combined estimate: {ctx.money(E.convertedBalanceTotal, E.currency)} using saved rates</Text>
@@ -193,29 +195,32 @@ export function SpendTab({ E, ctx }: ScreenProps) {
           {!spendCurrencies.length && <EmptyState ctx={ctx} text="Add an account to see spending here." />}
         </Glass>
       </>}
+        </View>
+        <View style={ctx.s.bentoCol}>
+          <Section ctx={ctx} title="Spending breakdown" right="This month" onPress={() => E.setSubpage("Reports")} />
+          <Glass ctx={ctx} style={ctx.s.card}>
+            {E.catTotals.length ? E.catTotals.slice(0, 5).map(([n, v], i) => (
+              <View key={n} style={ctx.s.cat}>
+                <View style={ctx.s.herotop}><Text style={ctx.s.title}>{n}</Text><Text style={ctx.s.value}>{ctx.money(v)}</Text></View>
+                <Bar ctx={ctx} value={E.categoryCurrencySpent ? (v / E.categoryCurrencySpent) * 100 : 0} color={i % 2 === 0 ? ctx.T.emerald : ctx.T.text} />
+                <Text style={ctx.s.meta}>{Math.round(E.categoryCurrencySpent ? (v / E.categoryCurrencySpent) * 100 : 0)}% of {E.currency} spending</Text>
+              </View>
+            )) : <EmptyState ctx={ctx} text="No spending recorded this month yet." />}
+          </Glass>
 
-      <Section ctx={ctx} title="Spending breakdown" right="This month" onPress={() => E.setSubpage("Reports")} />
-      <Glass ctx={ctx} style={ctx.s.card}>
-        {E.catTotals.length ? E.catTotals.slice(0, 5).map(([n, v], i) => (
-          <View key={n} style={ctx.s.cat}>
-            <View style={ctx.s.herotop}><Text style={ctx.s.title}>{n}</Text><Text style={ctx.s.value}>{ctx.money(v)}</Text></View>
-            <Bar ctx={ctx} value={E.categoryCurrencySpent ? (v / E.categoryCurrencySpent) * 100 : 0} color={i % 2 === 0 ? ctx.T.emerald : ctx.T.text} />
-            <Text style={ctx.s.meta}>{Math.round(E.categoryCurrencySpent ? (v / E.categoryCurrencySpent) * 100 : 0)}% of {E.currency} spending</Text>
-          </View>
-        )) : <EmptyState ctx={ctx} text="No spending recorded this month yet." />}
-      </Glass>
+          <Section ctx={ctx} title="Recent transactions" right="See all" onPress={() => E.setSubpage("Transactions")} />
+          <Glass ctx={ctx} style={ctx.s.card}>
+            {E.tx.slice(0, 5).map((t) => <TxRow key={t.id} ctx={ctx} E={E} t={t} />)}
+            {!E.tx.length && <EmptyState ctx={ctx} text="Use Quick Add to record your first transaction." />}
+          </Glass>
 
-      <Section ctx={ctx} title="Recent transactions" right="See all" onPress={() => E.setSubpage("Transactions")} />
-      <Glass ctx={ctx} style={ctx.s.card}>
-        {E.tx.slice(0, 5).map((t) => <TxRow key={t.id} ctx={ctx} E={E} t={t} />)}
-        {!E.tx.length && <EmptyState ctx={ctx} text="Use Quick Add to record your first transaction." />}
-      </Glass>
-
-      <Section ctx={ctx} title="Accounts" right="Manage" onPress={() => E.setSubpage("Accounts")} />
-      <Glass ctx={ctx} style={ctx.s.card}>
-        {E.accounts.map((a) => <Row key={a.id} ctx={ctx} title={a.name} sub={`${cap(a.type)} account · ${a.currency}${a.accountMask ? ` · ••${a.accountMask}` : ""}`} amount={ctx.money(a.balance, a.currency)} color={a.balance < 0 ? ctx.T.text : ctx.T.link} icon={Landmark} onPress={() => E.setSubpage("Accounts")} />)}
-      </Glass>
-      <Text style={ctx.s.help}>When you record a bill payment, choose whether to add it to spending and budgets as an expense.</Text>
+          <Section ctx={ctx} title="Accounts" right="Manage" onPress={() => E.setSubpage("Accounts")} />
+          <Glass ctx={ctx} style={ctx.s.card}>
+            {E.accounts.map((a) => <Row key={a.id} ctx={ctx} title={a.name} sub={`${cap(a.type)} account · ${a.currency}${a.accountMask ? ` · ••${a.accountMask}` : ""}`} amount={ctx.money(a.balance, a.currency)} color={a.balance < 0 ? ctx.T.text : ctx.T.link} icon={Landmark} onPress={() => E.setSubpage("Accounts")} />)}
+          </Glass>
+          <Text style={ctx.s.help}>When you record a bill payment, choose whether to add it to spending and budgets as an expense.</Text>
+        </View>
+      </View>
     </>
   );
 }
@@ -339,9 +344,9 @@ export function TransactionsScreen({ E, ctx }: ScreenProps) {
       <Chips ctx={ctx} options={["All accounts", ...E.accounts.map((account) => accountLabel(account.id))]} value={accountFilter === "All" ? "All accounts" : accountLabel(accountFilter)} onChange={(value) => setAccountFilter(value === "All accounts" ? "All" : E.accounts.find((account) => accountLabel(account.id) === value)?.id || "All")} />
       <Text style={[ctx.s.meta, { marginTop: 8, marginBottom: 5 }]}>Date range</Text>
       <Chips ctx={ctx} options={["All time", "This month", "Last month", "Custom"]} value={datePreset} onChange={setDatePreset} />
-      {datePreset === "Custom" && <View style={{ flexDirection: "row", gap: 8 }}>
-        <View style={{ flex: 1 }}><Field ctx={ctx} label="From (YYYY-MM-DD)" value={customStart} onChangeText={setCustomStart} /></View>
-        <View style={{ flex: 1 }}><Field ctx={ctx} label="To (YYYY-MM-DD)" value={customEnd} onChangeText={setCustomEnd} /></View>
+      {datePreset === "Custom" && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        <View style={{ flex: 1, minWidth: 140 }}><Field ctx={ctx} label="From (YYYY-MM-DD)" value={customStart} onChangeText={setCustomStart} /></View>
+        <View style={{ flex: 1, minWidth: 140 }}><Field ctx={ctx} label="To (YYYY-MM-DD)" value={customEnd} onChangeText={setCustomEnd} /></View>
       </View>}
       <Text style={[ctx.s.meta, { marginTop: 8, marginBottom: 5 }]}>Recorded via</Text>
       <Chips ctx={ctx} options={["All", "Manual", "CSV", "Reviewed SMS", "Bill payment"]} value={sourceFilter} onChange={setSourceFilter} />
@@ -537,16 +542,33 @@ export function AccountsScreen({ E, ctx }: ScreenProps) {
       <Glass ctx={ctx} style={ctx.s.card}>
         <Text style={ctx.s.title}>Manual accounts</Text>
         <Text style={[ctx.s.meta, { marginTop: 4, marginBottom: 12 }]}>Create, view, edit, and delete your bank, card, and cash accounts here. Account data is entered manually; it is not connected or synced automatically.</Text>
-        {E.accounts.map((account) => <Row
-          key={account.id} ctx={ctx} title={account.name}
-          sub={`${cap(account.type)} · ${account.institutionName || "manual account"} · ${account.currency}${account.accountMask ? ` · ••${account.accountMask}` : ""}`}
-          amount={ctx.money(account.balance, account.currency)} icon={Wallet}
-          right={<View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Reconcile ${account.name} balance`} style={[ctx.s.pay, { paddingHorizontal: 10 }]} disabled={accountBusy} onPress={() => { setReconcilingAccountId((id) => id === account.id ? null : account.id); setActualBalance(String(account.balance)); setReconciliationNote(""); }}><Text style={{ color: ctx.T.whiteInk, fontSize: 10, fontWeight: "700" }}>Reconcile</Text></Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${account.name}`} style={ctx.s.pay} disabled={accountBusy} onPress={() => startEditingAccount(account)}><Pencil size={14} color={ctx.T.whiteInk} /></Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${account.name}`} style={[ctx.s.pay, { backgroundColor: ctx.T.glassTint, borderWidth: 1, borderColor: ctx.T.edge }]} disabled={accountBusy} onPress={() => confirmDeleteAccount(account)}><Trash2 size={14} color={ctx.T.text} /></Pressable>
-          </View>}
-        />)}
+        {E.accounts.map((account) => {
+          const actions = (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: ctx.layout.isWide ? "flex-end" : "flex-start", gap: 6 }}>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Reconcile ${account.name} balance`} style={[ctx.s.pay, { paddingHorizontal: 10 }]} disabled={accountBusy} onPress={() => { setReconcilingAccountId((id) => id === account.id ? null : account.id); setActualBalance(String(account.balance)); setReconciliationNote(""); }}><Text style={{ color: ctx.T.whiteInk, fontSize: 10, fontWeight: "700" }}>Reconcile</Text></Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${account.name}`} style={ctx.s.pay} disabled={accountBusy} onPress={() => startEditingAccount(account)}><Pencil size={14} color={ctx.T.whiteInk} /></Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${account.name}`} style={[ctx.s.pay, { backgroundColor: ctx.T.glassTint, borderWidth: 1, borderColor: ctx.T.edge }]} disabled={accountBusy} onPress={() => confirmDeleteAccount(account)}><Trash2 size={14} color={ctx.T.text} /></Pressable>
+            </View>
+          );
+          if (ctx.layout.isWide) {
+            return <Row
+              key={account.id} ctx={ctx} title={account.name}
+              sub={`${cap(account.type)} · ${account.institutionName || "manual account"} · ${account.currency}${account.accountMask ? ` · ••${account.accountMask}` : ""}`}
+              amount={ctx.money(account.balance, account.currency)} icon={Wallet}
+              right={actions}
+            />;
+          }
+          return (
+            <View key={account.id} style={{ borderBottomWidth: 1, borderBottomColor: ctx.T.divider, paddingBottom: 10 }}>
+              <Row
+                ctx={ctx} title={account.name}
+                sub={`${cap(account.type)} · ${account.institutionName || "manual account"} · ${account.currency}${account.accountMask ? ` · ••${account.accountMask}` : ""}`}
+                amount={ctx.money(account.balance, account.currency)} icon={Wallet}
+              />
+              <View style={{ paddingLeft: 50, marginTop: 4 }}>{actions}</View>
+            </View>
+          );
+        })}
         {!!reconcilingAccountId && (() => {
           const account = E.accounts.find((item) => item.id === reconcilingAccountId);
           if (!account) return null;
@@ -611,7 +633,7 @@ export function ProviderSetupScreen({ E, ctx }: ScreenProps) {
   return (
     <>
       <Header ctx={ctx} title={provider?.label || "Provider connection"} sub={provider?.desc || "Account connection setup"} />
-      <Glass ctx={ctx} style={{ ...ctx.s.card, alignItems: "center", paddingVertical: 28 }}>
+      <Glass ctx={ctx} style={ctx.s.card} contentStyle={{ alignItems: "center", paddingVertical: 28 }}>
         {logo && <View style={{ width: 58, height: 48, borderRadius: 10, backgroundColor: "#fff", alignItems: "center", justifyContent: "center", overflow: "hidden", marginBottom: 18 }}><Image source={logo} resizeMode="contain" style={{ width: 54, height: 44 }} /></View>}
         <AlertTriangle size={38} color={ctx.T.link} />
         <Text style={[ctx.s.title, { fontSize: 16, marginTop: 14 }]}>Under construction</Text>

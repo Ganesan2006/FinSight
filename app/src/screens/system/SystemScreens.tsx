@@ -163,14 +163,18 @@ export function SettingsScreen({ E, ctx }: ScreenProps) {
   return (
     <>
       <Header ctx={ctx} title="Profile & settings" sub="Your account, preferences and privacy." />
-      <Glass ctx={ctx} style={ctx.s.profileCard}>
-        <View style={ctx.s.profileAvatar}><Text style={{ color: ctx.T.whiteInk, fontWeight: "700", fontSize: 15 }}>{E.profile?.fullName.slice(0, 1).toUpperCase()}</Text></View>
-        <View style={{ flex: 1 }}>
-          <Text style={[ctx.s.title, { fontSize: 13 }]}>{E.profile?.fullName}</Text>
-          <Text style={ctx.s.meta}>{E.profile?.email} · {E.profile?.phone}</Text>
+      <Glass ctx={ctx} style={ctx.s.card}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12, paddingVertical: 10 }}>
+          <View style={ctx.s.profileAvatar}><Text style={{ color: ctx.T.whiteInk, fontWeight: "700", fontSize: 15 }}>{E.profile?.fullName.slice(0, 1).toUpperCase()}</Text></View>
+          <View style={{ flex: 1, minWidth: 140 }}>
+            <Text style={[ctx.s.title, { fontSize: 13 }]}>{E.profile?.fullName}</Text>
+            <Text style={ctx.s.meta} numberOfLines={2}>{E.profile?.email} · {E.profile?.phone}</Text>
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
+            <Badge ctx={ctx} label={E.cloud ? "SERVER" : "API OFF"} color={E.cloud ? ctx.T.emerald : ctx.T.text} />
+            <Pressable style={ctx.s.pay} onPress={() => setEditingProfile((v) => !v)}><Text style={{ color: ctx.T.whiteInk, fontSize: 10, fontWeight: "700" }}>{editingProfile ? "Close" : "Edit"}</Text></Pressable>
+          </View>
         </View>
-        <Badge ctx={ctx} label={E.cloud ? "SERVER" : "API OFF"} color={E.cloud ? ctx.T.emerald : ctx.T.text} />
-        <Pressable style={ctx.s.pay} onPress={() => setEditingProfile((v) => !v)}><Text style={{ color: ctx.T.whiteInk, fontSize: 10, fontWeight: "700" }}>{editingProfile ? "Close" : "Edit"}</Text></Pressable>
       </Glass>
       {editingProfile && <Glass ctx={ctx} style={ctx.s.card}>
         <Field ctx={ctx} label="Full name" value={fullName} onChangeText={setFullName} />
@@ -181,8 +185,8 @@ export function SettingsScreen({ E, ctx }: ScreenProps) {
       <Glass ctx={ctx} style={ctx.s.card}>
         <View style={ctx.s.row}>
           <View style={ctx.s.rowIcon}>{darkMode ? <Moon size={15} color={ctx.T.link} /> : <Sun size={15} color={ctx.T.link} />}</View>
-          <View style={{ flex: 1 }}><Text style={ctx.s.title}>Appearance</Text><Text style={ctx.s.meta}>Liquid Glass {E.themeName} mode</Text></View>
-          <Pressable style={ctx.s.pay} onPress={E.toggleTheme}><Text style={{ color: ctx.T.whiteInk, fontSize: 10, fontWeight: "700" }}>{darkMode ? "Switch to light" : "Switch to dark"}</Text></Pressable>
+          <View style={{ flex: 1, minWidth: 0 }}><Text style={ctx.s.title}>Appearance</Text><Text style={ctx.s.meta}>Liquid Glass {E.themeName} mode</Text></View>
+          <Pressable style={[ctx.s.pay, { flexShrink: 0 }]} onPress={E.toggleTheme}><Text style={{ color: ctx.T.whiteInk, fontSize: 10, fontWeight: "700" }}>{darkMode ? "Switch to light" : "Switch to dark"}</Text></Pressable>
         </View>
         <View style={ctx.s.cat}>
           <Text style={[ctx.s.meta, { marginBottom: 6 }]}>Currency</Text>
@@ -264,8 +268,8 @@ export function SubscriptionScreen({ E, ctx }: ScreenProps) {
     setLoading(true);
     Promise.all([rest.apiSubscriptionPlans(), rest.apiGetSubscription()]).then(([catalogue, current]) => {
       if (!active) return;
-      setPlans(catalogue);
-      setSubscription(current);
+      setPlans(Array.isArray(catalogue) ? catalogue : []);
+      if (current && typeof current.plan === "string") setSubscription(current);
     }).catch((error: any) => {
       if (active) setMessage(error.message || "Couldn't load subscription details.");
     }).finally(() => { if (active) setLoading(false); });
@@ -306,37 +310,39 @@ export function SubscriptionScreen({ E, ctx }: ScreenProps) {
       </Glass>
 
       <Section ctx={ctx} title="Choose a plan" />
-      {plans.map((plan) => {
-        const current = subscription.plan === plan.id;
-        return (
-          <Glass key={plan.id} ctx={ctx} style={ctx.s.card}>
-            <View style={ctx.s.herotop}>
-              <View style={{ flex: 1 }}>
-                <Text style={[ctx.s.title, { fontSize: 16 }]}>{plan.name}</Text>
-                <Text style={[ctx.s.meta, { marginTop: 3 }]}>{plan.description}</Text>
+      <View style={[ctx.s.bentoRow, { gap: 12 }]}>
+        {plans.map((plan) => {
+          const current = subscription.plan === plan.id;
+          return (
+            <Glass key={plan.id} ctx={ctx} style={[ctx.s.card, ctx.s.bentoCol, { marginBottom: ctx.layout.isWide ? 0 : 10 }]}>
+              <View style={ctx.s.herotop}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[ctx.s.title, { fontSize: 16 }]}>{plan.name}</Text>
+                  <Text style={[ctx.s.meta, { marginTop: 3 }]}>{plan.description}</Text>
+                </View>
+                {current && <Badge ctx={ctx} label="CURRENT" />}
               </View>
-              {current && <Badge ctx={ctx} label="CURRENT" />}
-            </View>
-            <Text style={[ctx.s.statBig, { marginTop: 14 }]}>{plan.price === 0 ? "Free" : `₹${plan.price}`}<Text style={ctx.s.meta}>{plan.price === 0 ? " forever" : ` / ${plan.interval || "month"}`}</Text></Text>
-            {!!plan.limits && <Text style={[ctx.s.meta, { marginTop: 8 }]}>{plan.limits.accounts == null ? "Unlimited" : plan.limits.accounts} accounts · {plan.limits.goals == null ? "Unlimited" : plan.limits.goals} goals</Text>}
-            <View style={{ marginTop: 12, gap: 8 }}>
-              {plan.features.map((feature) => <View key={feature} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-                <Check size={14} color={ctx.T.link} style={{ marginTop: 1 }} />
-                <Text style={[ctx.s.meta, { flex: 1, lineHeight: 17 }]}>{feature}</Text>
-              </View>)}
-            </View>
-            <View style={{ marginTop: 16 }}>
-              {plan.id === "free" ? (
-                <PrimaryButton ctx={ctx} label={current ? "Current plan" : busy ? "Updating…" : "Choose Free"} onPress={() => choosePlan(plan)} disabled={current || busy || !E.cloud} />
-              ) : (
-                <Pressable style={[ctx.s.save, { opacity: 0.88 }]} onPress={() => choosePlan(plan)}>
-                  <Text style={ctx.s.saveText}>Purchase {plan.name} · checkout coming soon</Text>
-                </Pressable>
-              )}
-            </View>
-          </Glass>
-        );
-      })}
+              <Text style={[ctx.s.statBig, { marginTop: 14 }]}>{plan.price === 0 ? "Free" : `₹${plan.price}`}<Text style={ctx.s.meta}>{plan.price === 0 ? " forever" : ` / ${plan.interval || "month"}`}</Text></Text>
+              {!!plan.limits && <Text style={[ctx.s.meta, { marginTop: 8 }]}>{plan.limits.accounts == null ? "Unlimited" : plan.limits.accounts} accounts · {plan.limits.goals == null ? "Unlimited" : plan.limits.goals} goals</Text>}
+              <View style={{ marginTop: 12, gap: 8 }}>
+                {plan.features.map((feature) => <View key={feature} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+                  <Check size={14} color={ctx.T.link} style={{ marginTop: 1 }} />
+                  <Text style={[ctx.s.meta, { flex: 1, lineHeight: 17 }]}>{feature}</Text>
+                </View>)}
+              </View>
+              <View style={{ marginTop: 16, paddingBottom: 6 }}>
+                {plan.id === "free" ? (
+                  <PrimaryButton ctx={ctx} label={current ? "Current plan" : busy ? "Updating…" : "Choose Free"} onPress={() => choosePlan(plan)} disabled={current || busy || !E.cloud} />
+                ) : (
+                  <Pressable style={[ctx.s.save, { opacity: 0.88 }]} onPress={() => choosePlan(plan)}>
+                    <Text style={ctx.s.saveText}>Purchase {plan.name} · coming soon</Text>
+                  </Pressable>
+                )}
+              </View>
+            </Glass>
+          );
+        })}
+      </View>
       {!!message && <Text style={ctx.s.help}>{message}</Text>}
 
       <Section ctx={ctx} title="Planned for the future" right="ROADMAP" />

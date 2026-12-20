@@ -39,40 +39,45 @@ export function BillTab({ E, ctx }: ScreenProps) {
   return (
     <>
       <Header ctx={ctx} title="Bills, handled" sub="Stay ahead of what's coming." />
-      <LinearGradient colors={ctx.T.billGrad} style={ctx.s.billHero}>
-        <View style={{ flex: 1 }}>
-          <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>{`Due this week · ${E.currency}`}</Text>
-          <Text style={ctx.s.big}>{ctx.money(E.dueThisWeek)}</Text>
-          <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>{E.overdueBills.length ? `${E.overdueBills.length} overdue · ` : ""}${sorted.filter((b) => b.status.toLowerCase() !== "paid").length} scheduled payments</Text>
-          {E.dueThisWeekByCurrency.filter((item) => item.currency !== E.currency).map((item) => <Text key={item.currency} style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 3 }]}>{item.currency}: {ctx.money(item.amount, item.currency)} · {item.count} due</Text>)}
-        </View>
-        <CreditCard size={28} color={ctx.T.whiteInk} />
-      </LinearGradient>
-
-      <Section ctx={ctx} title="Upcoming payments" right="Add bill" onPress={() => E.setSubpage("Add bill")} />
-      <Glass ctx={ctx} style={ctx.s.card}>
-        {sorted.length ? sorted.map((b) => {
-          const st = billStatus(b, ctx.iso());
-          return (
-            <View key={b.id} style={ctx.s.row}>
-              <View style={ctx.s.rowIcon}><CreditCard size={15} color={ctx.T.link} /></View>
-              <Pressable style={{ flex: 1 }} onPress={() => { E.setSelected(b); E.setSubpage("Bill detail"); }}>
-                <Text style={ctx.s.title}>{b.name}</Text>
-                <Text style={ctx.s.meta}>{b.frequency.charAt(0).toUpperCase() + b.frequency.slice(1)} · {ctx.fmtDate(b.date)}</Text>
-              </Pressable>
-              <View style={{ alignItems: "flex-end", gap: 6 }}>
-                <Text style={ctx.s.value}>{ctx.money(b.amount, b.currency)}</Text>
-                {st.label === "Paid"
-                  ? <Badge ctx={ctx} label="Paid" solid />
-                  : <Pressable style={ctx.s.pay} onPress={() => confirmBillPayment(E, b, b.amount)}>
-                      <Check size={12} color={ctx.T.whiteInk} /><Text style={{ color: ctx.T.whiteInk, fontSize: 10, fontWeight: "700" }}>Mark paid</Text>
-                    </Pressable>}
-              </View>
+      <View style={ctx.s.bentoRow}>
+        <View style={ctx.s.bentoCol}>
+          <LinearGradient colors={ctx.T.billGrad} style={ctx.s.billHero}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>{`Due this week · ${E.currency}`}</Text>
+              <Text adjustsFontSizeToFit numberOfLines={1} style={ctx.s.big}>{ctx.money(E.dueThisWeek)}</Text>
+              <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>{E.overdueBills.length ? `${E.overdueBills.length} overdue · ` : ""}${sorted.filter((b) => b.status.toLowerCase() !== "paid").length} scheduled payments</Text>
+              {E.dueThisWeekByCurrency.filter((item) => item.currency !== E.currency).map((item) => <Text key={item.currency} style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 3 }]}>{item.currency}: {ctx.money(item.amount, item.currency)} · {item.count} due</Text>)}
             </View>
-          );
-        }) : <EmptyState ctx={ctx} text="No recurring bills yet." />}
-      </Glass>
-      <Text style={ctx.s.help}>⚠ Bill ≠ Due. Bills repeat automatically on a schedule (rent, Netflix, insurance). One-off money between people belongs in the Due tab.</Text>
+            <CreditCard size={28} color={ctx.T.whiteInk} />
+          </LinearGradient>
+          <Text style={ctx.s.help}>⚠ Bill ≠ Due. Bills repeat automatically on a schedule (rent, Netflix, insurance). One-off money between people belongs in the Due tab.</Text>
+        </View>
+        <View style={ctx.s.bentoCol}>
+          <Section ctx={ctx} title="Upcoming payments" right="Add bill" onPress={() => E.setSubpage("Add bill")} />
+          <Glass ctx={ctx} style={ctx.s.card}>
+            {sorted.length ? sorted.map((b) => {
+              const st = billStatus(b, ctx.iso());
+              return (
+                <View key={b.id} style={ctx.s.row}>
+                  <View style={ctx.s.rowIcon}><CreditCard size={15} color={ctx.T.link} /></View>
+                  <Pressable style={{ flex: 1, minWidth: 0 }} onPress={() => { E.setSelected(b); E.setSubpage("Bill detail"); }}>
+                    <Text style={ctx.s.title}>{b.name}</Text>
+                    <Text style={ctx.s.meta}>{b.frequency.charAt(0).toUpperCase() + b.frequency.slice(1)} · {ctx.fmtDate(b.date)}</Text>
+                  </Pressable>
+                  <View style={{ alignItems: "flex-end", gap: 6, flexShrink: 0 }}>
+                    <Text style={ctx.s.value}>{ctx.money(b.amount, b.currency)}</Text>
+                    {st.label === "Paid"
+                      ? <Badge ctx={ctx} label="Paid" solid />
+                      : <Pressable style={ctx.s.pay} onPress={() => confirmBillPayment(E, b, b.amount)}>
+                          <Check size={12} color={ctx.T.whiteInk} /><Text style={{ color: ctx.T.whiteInk, fontSize: 10, fontWeight: "700" }}>Mark paid</Text>
+                        </Pressable>}
+                  </View>
+                </View>
+              );
+            }) : <EmptyState ctx={ctx} text="No recurring bills yet." />}
+          </Glass>
+        </View>
+      </View>
     </>
   );
 }

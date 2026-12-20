@@ -139,12 +139,12 @@ export function AdaptiveDialog({ visible, onClose, title, subtitle, ctx, childre
         data-theme={ctx.T.name}
         closedby="any"
         aria-labelledby={titleId}
-        style={{ maxWidth }}
+        style={{ maxWidth: maxWidth ?? 540 }}
       >
         {hasContent && (
-          <View style={{ padding: 20, maxHeight: "86vh" as any }}>
+          <View style={{ padding: ctx.layout?.isCompact ? 14 : 20, maxHeight: "86dvh" as any }}>
             <View style={[ctx.s.herotop, { marginBottom: 12, gap: 12 }]}>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <HeadingTag
                   id={titleId}
                   style={{

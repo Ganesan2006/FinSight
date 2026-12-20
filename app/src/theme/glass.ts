@@ -135,8 +135,33 @@ export const light: GlassTheme = {
 
 export const themes: Record<ThemeName, GlassTheme> = { dark, light };
 
-export function makeGlassStyles(T: GlassTheme) {
+export interface LayoutInfo {
+  width: number;
+  height: number;
+  isCompact: boolean;
+  isTablet: boolean;
+  isDesktop: boolean;
+  isWide: boolean;
+  isShort: boolean;
+  pad: number;
+}
+
+export function getLayoutInfo(width: number, height: number): LayoutInfo {
+  const safeW = Math.max(320, width || 390);
+  const safeH = Math.max(480, height || 844);
+  const isCompact = safeW < 375;
+  const isDesktop = safeW >= 1024;
+  const isTablet = safeW >= 680 && safeW < 1024;
+  const isWide = safeW >= 680;
+  const isShort = safeH < 560;
+  const pad = isCompact ? 12 : isWide ? 24 : 18;
+  return { width: safeW, height: safeH, isCompact, isTablet, isDesktop, isWide, isShort, pad };
+}
+
+export function makeGlassStyles(T: GlassTheme, width = 390, height = 844) {
+  const L = getLayoutInfo(width, height);
   const isDark = T.name === "dark";
+  const shellMaxWidth = L.isDesktop ? 1080 : L.isTablet ? 800 : undefined;
   const shadow: ViewStyle =
     Platform.OS === "ios" || Platform.OS === "web"
       ? ({
@@ -150,93 +175,108 @@ export function makeGlassStyles(T: GlassTheme) {
   return StyleSheet.create({
     safe: { flex: 1, backgroundColor: T.bg },
     bg: { flex: 1, backgroundColor: T.bg, overflow: "hidden", alignItems: "center" },
-    phoneShell: { flex: 1, width: "100%", maxWidth: 520, position: "relative" },
+    phoneShell: { flex: 1, width: "100%", maxWidth: shellMaxWidth, position: "relative" },
 
-    orbA: { position: "absolute", width: 380, height: 380, borderRadius: 190, top: -180, right: -120 },
-    orbB: { position: "absolute", width: 340, height: 340, borderRadius: 170, top: 260, left: -190 },
-    orbC: { position: "absolute", width: 300, height: 300, borderRadius: 150, bottom: -140, right: -100 },
+    orbA: { position: "absolute", width: L.isWide ? 520 : 380, height: L.isWide ? 520 : 380, borderRadius: 260, top: -180, right: -120 },
+    orbB: { position: "absolute", width: L.isWide ? 460 : 340, height: L.isWide ? 460 : 340, borderRadius: 230, top: 260, left: -190 },
+    orbC: { position: "absolute", width: L.isWide ? 420 : 300, height: L.isWide ? 420 : 300, borderRadius: 210, bottom: -140, right: -100 },
 
     top: {
-      height: 60,
-      paddingHorizontal: 18,
+      minHeight: L.isCompact ? 54 : 60,
+      paddingHorizontal: L.pad,
+      paddingVertical: 8,
       flexDirection: "row",
       alignItems: "center",
-      gap: 10,
+      gap: L.isCompact ? 6 : 10,
       borderBottomWidth: 1,
       borderBottomColor: T.divider,
     },
     mark: {
-      width: 34,
-      height: 34,
+      width: L.isCompact ? 32 : 36,
+      height: L.isCompact ? 32 : 36,
       borderRadius: 11,
       alignItems: "center",
       justifyContent: "center",
       backgroundColor: EMERALD,
       borderWidth: 1,
       borderColor: "rgba(255, 255, 255, 0.25)",
+      flexShrink: 0,
     },
-    brand: { fontSize: 16, fontWeight: "700", color: T.text, letterSpacing: -0.3 },
+    brand: { fontSize: L.isCompact ? 15 : 17, fontWeight: "700", color: T.text, letterSpacing: -0.3, flexShrink: 1 },
     topButton: {
-      width: 38,
-      height: 38,
+      minWidth: 42,
+      minHeight: 42,
       alignItems: "center",
       justifyContent: "center",
-      borderRadius: 19,
+      borderRadius: 21,
       backgroundColor: isDark ? "rgba(255,255,255,0.08)" : "rgba(20,130,81,0.09)",
       borderWidth: 1,
       borderColor: T.edge,
+      flexShrink: 0,
     },
     avatar: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
+      width: 40,
+      height: 40,
+      borderRadius: 20,
       backgroundColor: EMERALD,
       alignItems: "center",
       justifyContent: "center",
       borderWidth: 1,
       borderColor: isDark ? "rgba(255,255,255,0.35)" : "rgba(3,1,4,0.12)",
+      flexShrink: 0,
     },
 
-    content: { paddingHorizontal: 18, paddingTop: 14 },
+    content: { paddingHorizontal: L.pad, paddingTop: L.isCompact ? 10 : 14 },
+
+    bentoRow: {
+      flexDirection: L.isWide ? "row" : "column",
+      gap: L.isWide ? 16 : 0,
+      alignItems: L.isWide ? "flex-start" : "stretch",
+    },
+    bentoCol: {
+      flex: L.isWide ? 1 : undefined,
+      minWidth: 0,
+      width: L.isWide ? undefined : "100%",
+    },
 
     eyebrow: { color: isDark ? PURE_WHITE : EMERALD, fontSize: 10, letterSpacing: 1.8, fontWeight: "700", marginBottom: 6, opacity: isDark ? 0.78 : 1 },
-    h1: { color: T.text, fontSize: 27, fontWeight: "700", letterSpacing: -0.7 },
-    h2: { fontSize: 15, color: T.text, fontWeight: "700", letterSpacing: -0.2 },
-    sub: { color: T.muted, fontSize: 12, marginTop: 4 },
-    meta: { color: T.muted, fontSize: 11 },
-    title: { color: T.text, fontSize: 13, fontWeight: "600" },
-    value: { color: T.text, fontSize: 13, fontWeight: "700", fontVariant: ["tabular-nums"] },
-    big: { fontSize: 36, color: T.heroText, fontWeight: "700", letterSpacing: -1.1, marginVertical: 10, fontVariant: ["tabular-nums"] },
-    statBig: { fontSize: 24, color: T.text, fontWeight: "700", marginTop: 8, letterSpacing: -0.6, fontVariant: ["tabular-nums"] },
-    statValue: { color: T.text, fontSize: 15, fontWeight: "700", marginTop: 5, fontVariant: ["tabular-nums"] },
-    help: { color: T.faint, fontSize: 11, lineHeight: 16, marginTop: 12, paddingHorizontal: 3 },
+    h1: { color: T.text, fontSize: L.isCompact ? 23 : L.isWide ? 30 : 27, fontWeight: "700", letterSpacing: -0.7 },
+    h2: { fontSize: L.isCompact ? 14 : 16, color: T.text, fontWeight: "700", letterSpacing: -0.2, flexShrink: 1 },
+    sub: { color: T.muted, fontSize: 12, marginTop: 4, lineHeight: 17 },
+    meta: { color: T.muted, fontSize: L.isCompact ? 11 : 12 },
+    title: { color: T.text, fontSize: L.isCompact ? 13 : 14, fontWeight: "600" },
+    value: { color: T.text, fontSize: L.isCompact ? 13 : 14, fontWeight: "700", fontVariant: ["tabular-nums"] },
+    big: { fontSize: L.isCompact ? 28 : L.isWide ? 40 : 35, color: T.heroText, fontWeight: "700", letterSpacing: -1.1, marginVertical: 10, fontVariant: ["tabular-nums"] },
+    statBig: { fontSize: L.isCompact ? 20 : 24, color: T.text, fontWeight: "700", marginTop: 8, letterSpacing: -0.6, fontVariant: ["tabular-nums"] },
+    statValue: { color: T.text, fontSize: L.isCompact ? 14 : 16, fontWeight: "700", marginTop: 5, fontVariant: ["tabular-nums"] },
+    help: { color: T.faint, fontSize: 11, lineHeight: 17, marginTop: 12, paddingHorizontal: 3 },
     link: { color: T.link, fontSize: 12, fontWeight: "600" },
 
-    header: { marginBottom: 18 },
-    section: { marginTop: 22, marginBottom: 10, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    header: { marginBottom: L.isCompact ? 14 : 18 },
+    section: { marginTop: 20, marginBottom: 10, flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 },
 
     glassWrap: {
-      borderRadius: 24,
+      borderRadius: L.isCompact ? 20 : 24,
       overflow: "hidden",
       borderWidth: 1,
       borderColor: T.edge,
       backgroundColor: T.glassSolid,
       ...shadow,
     },
-    glass: { padding: 16, backgroundColor: T.glassTint },
-    card: { paddingVertical: 4, paddingHorizontal: 14 },
-    note: { padding: 16, marginTop: 12 },
+    glass: { padding: L.isCompact ? 13 : 16, backgroundColor: T.glassTint },
+    card: { paddingVertical: 4, paddingHorizontal: L.isCompact ? 12 : 14 },
+    note: { padding: L.isCompact ? 13 : 16, marginTop: 12 },
 
     hero: {
-      borderRadius: 28,
-      padding: 20,
-      minHeight: 156,
+      borderRadius: L.isCompact ? 24 : 28,
+      padding: L.isCompact ? 16 : 20,
+      minHeight: L.isCompact ? 136 : 156,
       borderWidth: 1,
       borderColor: "rgba(255, 255, 255, 0.28)",
       marginBottom: 12,
       ...shadow,
     },
-    herotop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+    herotop: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 },
     secure: {
       flexDirection: "row",
       alignItems: "center",
@@ -248,17 +288,17 @@ export function makeGlassStyles(T: GlassTheme) {
       borderWidth: 1,
       borderColor: "rgba(255, 255, 255, 0.28)",
     },
-    secureText: { color: PURE_WHITE, fontSize: 9, letterSpacing: 1.1, fontWeight: "700" },
+    secureText: { color: PURE_WHITE, fontSize: 10, letterSpacing: 1.1, fontWeight: "700" },
 
-    stats: { flexDirection: "row", gap: 10 },
-    stat: { flex: 1, padding: 14, borderRadius: 20, minHeight: 98 },
-    statIcon: { width: 30, height: 30, borderRadius: 10, alignItems: "center", justifyContent: "center", marginBottom: 8, backgroundColor: EMERALD },
-    dues: { flex: 1, padding: 16, minHeight: 104 },
+    stats: { flexDirection: "row", flexWrap: "wrap", gap: L.isCompact ? 8 : 10 },
+    stat: { flexGrow: 1, flexShrink: 1, flexBasis: width < 360 ? "100%" : 148, minWidth: width < 360 ? "100%" : 138, padding: L.isCompact ? 12 : 14, borderRadius: 20, minHeight: 96 },
+    statIcon: { width: 32, height: 32, borderRadius: 10, alignItems: "center", justifyContent: "center", marginBottom: 8, backgroundColor: EMERALD },
+    dues: { flexGrow: 1, flexShrink: 1, flexBasis: width < 360 ? "100%" : 150, minWidth: width < 360 ? "100%" : 142, padding: L.isCompact ? 13 : 16, minHeight: 102 },
 
     cat: { paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: T.divider },
     bar: { height: 6, borderRadius: 999, backgroundColor: isDark ? "rgba(255,255,255,0.12)" : "rgba(20,130,81,0.14)", marginTop: 8, overflow: "hidden" },
 
-    row: { minHeight: 62, flexDirection: "row", alignItems: "center", gap: 12, borderBottomWidth: 1, borderBottomColor: T.divider },
+    row: { minHeight: 60, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: L.isCompact ? 10 : 12, borderBottomWidth: 1, borderBottomColor: T.divider },
     rowIcon: {
       width: 38,
       height: 38,
@@ -268,24 +308,26 @@ export function makeGlassStyles(T: GlassTheme) {
       borderColor: isDark ? "rgba(20, 130, 81, 0.45)" : "rgba(20, 130, 81, 0.22)",
       alignItems: "center",
       justifyContent: "center",
+      flexShrink: 0,
     },
 
     badge: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
 
-    available: { padding: 16, flexDirection: "row", alignItems: "center", gap: 12 },
-    targetIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: EMERALD, alignItems: "center", justifyContent: "center" },
-    availableAmount: { color: T.text, fontSize: 19, fontWeight: "700", marginTop: 3, fontVariant: ["tabular-nums"] },
-    planButton: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: EMERALD, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 9 },
+    available: { padding: L.isCompact ? 13 : 16, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 },
+    targetIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: EMERALD, alignItems: "center", justifyContent: "center", flexShrink: 0 },
+    availableAmount: { color: T.text, fontSize: L.isCompact ? 17 : 19, fontWeight: "700", marginTop: 3, fontVariant: ["tabular-nums"] },
+    planButton: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: EMERALD, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10, minHeight: 40 },
     planLabel: { color: PURE_WHITE, fontSize: 11, fontWeight: "700" },
     analysis: { padding: 16, marginTop: 12 },
     goal: { paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: T.divider, gap: 9 },
 
     billHero: {
-      borderRadius: 28,
-      padding: 20,
+      borderRadius: L.isCompact ? 24 : 28,
+      padding: L.isCompact ? 16 : 20,
       minHeight: 132,
       flexDirection: "row",
       alignItems: "center",
+      gap: 12,
       borderWidth: 1,
       borderColor: "rgba(255, 255, 255, 0.24)",
       ...shadow,
@@ -293,22 +335,39 @@ export function makeGlassStyles(T: GlassTheme) {
     pay: {
       flexDirection: "row",
       alignItems: "center",
+      justifyContent: "center",
       gap: 5,
-      paddingHorizontal: 11,
-      paddingVertical: 7,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      minHeight: 34,
       borderRadius: 999,
       backgroundColor: EMERALD,
     },
 
-    fab: { position: "absolute", bottom: 92, right: 16, zIndex: 4, borderRadius: 999, overflow: "hidden", borderWidth: 1, borderColor: "rgba(255,255,255,0.28)", ...shadow },
-    fabGrad: { height: 48, paddingHorizontal: 18, gap: 8, flexDirection: "row", alignItems: "center" },
-    fabText: { fontSize: 13, color: T.fabText, fontWeight: "700" },
-
-    navWrap: {
+    fab: {
       position: "absolute",
-      bottom: 12,
-      left: 14,
-      right: 14,
+      bottom: L.isShort ? 78 : 92,
+      right: L.pad,
+      zIndex: 4,
+      borderRadius: 999,
+      overflow: "hidden",
+      borderWidth: 1,
+      borderColor: "rgba(255,255,255,0.28)",
+      ...shadow,
+    },
+    fabGrad: { height: L.isCompact ? 44 : 48, paddingHorizontal: L.isCompact ? 14 : 18, gap: 7, flexDirection: "row", alignItems: "center" },
+    fabText: { fontSize: L.isCompact ? 12 : 13, color: T.fabText, fontWeight: "700" },
+
+    navOuter: {
+      position: "absolute",
+      bottom: L.isShort ? 8 : 12,
+      left: L.isWide ? 0 : L.isCompact ? 8 : 14,
+      right: L.isWide ? 0 : L.isCompact ? 8 : 14,
+      alignItems: "center",
+    },
+    navWrap: {
+      width: "100%",
+      maxWidth: L.isWide ? 520 : undefined,
       borderRadius: 30,
       overflow: "hidden",
       borderWidth: 1,
@@ -316,15 +375,15 @@ export function makeGlassStyles(T: GlassTheme) {
       ...shadow,
     },
     nav: {
-      height: 68,
-      paddingHorizontal: 6,
+      height: L.isShort ? 58 : 66,
+      paddingHorizontal: L.isCompact ? 4 : 8,
       backgroundColor: isDark ? "rgba(10, 22, 16, 0.88)" : "rgba(255, 255, 255, 0.86)",
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "space-around",
     },
-    navItem: { minWidth: 56, alignItems: "center", gap: 3, paddingVertical: 4 },
-    navIcon: { width: 46, height: 30, borderRadius: 999, alignItems: "center", justifyContent: "center" },
+    navItem: { minWidth: L.isCompact ? 48 : 58, minHeight: 44, alignItems: "center", justifyContent: "center", gap: 3, paddingVertical: 4 },
+    navIcon: { width: L.isCompact ? 40 : 46, height: 28, borderRadius: 999, alignItems: "center", justifyContent: "center" },
     activeIcon: { backgroundColor: EMERALD },
     navLabel: { fontSize: 10, color: T.muted, fontWeight: "600" },
 
@@ -353,18 +412,19 @@ export function makeGlassStyles(T: GlassTheme) {
     },
     amountInput: { fontSize: 22, color: T.text, flex: 1, fontWeight: "700", fontVariant: ["tabular-nums"] },
     save: {
-      height: 50,
+      minHeight: 50,
       borderRadius: 16,
       backgroundColor: T.primaryBtn,
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "space-between",
       paddingHorizontal: 18,
+      paddingVertical: 12,
       marginTop: 8,
     },
     saveText: { fontSize: 13, color: T.primaryBtnText, fontWeight: "700" },
     ghostBtn: {
-      height: 46,
+      minHeight: 46,
       borderRadius: 16,
       borderWidth: 1,
       borderColor: T.edgeStrong,
@@ -375,6 +435,7 @@ export function makeGlassStyles(T: GlassTheme) {
       gap: 7,
       marginTop: 8,
       paddingHorizontal: 14,
+      paddingVertical: 10,
     },
     deleteButton: {
       marginTop: 14,
@@ -388,9 +449,8 @@ export function makeGlassStyles(T: GlassTheme) {
 
     kindGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginVertical: 10 },
     kindTile: {
-      minWidth: "22%",
-      minHeight: 42,
-      paddingHorizontal: 12,
+      minHeight: 40,
+      paddingHorizontal: L.isCompact ? 11 : 13,
       paddingVertical: 8,
       borderRadius: 999,
       backgroundColor: isDark ? "rgba(255,255,255,0.05)" : "rgba(3,1,4,0.04)",
@@ -451,7 +511,7 @@ export function makeGlassStyles(T: GlassTheme) {
     },
     securityNote: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 14 },
 
-    auth: { flexGrow: 1, justifyContent: "center", padding: 22 },
+    auth: { flexGrow: 1, justifyContent: "center", padding: L.isCompact ? 14 : 22 },
     authLink: { textAlign: "center", color: T.link, fontSize: 12, fontWeight: "600", marginTop: 14 },
   });
 }

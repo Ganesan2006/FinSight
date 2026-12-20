@@ -20,9 +20,9 @@ export function GoalTab({ E, ctx }: ScreenProps) {
   return (
     <>
       <Header ctx={ctx} title="Goals with a plan" sub="Your future, one contribution at a time." />
-      <Glass ctx={ctx} style={ctx.s.available}>
+      <Glass ctx={ctx} style={{ marginBottom: 4 }} contentStyle={ctx.s.available}>
         <View style={ctx.s.targetIcon}><Target color={ctx.T.whiteInk} size={19} /></View>
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, minWidth: 112 }}>
           <Text style={ctx.s.meta}>Monthly savings available</Text>
           <Text style={ctx.s.availableAmount}>{ctx.money(E.availableSavings)}</Text>
         </View>
@@ -135,7 +135,7 @@ export function GoalDetailScreen({ E, ctx }: ScreenProps) {
         <AmountField ctx={ctx} symbol={g.currency} value={amount} onChangeText={setAmount} />
         <PrimaryButton ctx={ctx} label="Add contribution" disabled={!Number(amount)}
           onPress={() => { E.contributeGoal(g.id, Number(amount)); setAmount(""); }} />
-        <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
           {[1000, 5000, 10000].map((v) => (
             <Pressable key={v} style={ctx.s.kindTile} onPress={() => setAmount(String(v))}><Text style={ctx.s.meta}>{ctx.money(v)}</Text></Pressable>
           ))}
@@ -216,7 +216,7 @@ export function GoalConflictScreen({ E, ctx }: ScreenProps) {
       <Section ctx={ctx} title="Quick fixes" />
       <Glass ctx={ctx}>
         <Text style={[ctx.s.meta, { marginBottom: 5 }]}>Try a scenario below, then apply it to the plan:</Text>
-        <View style={{ flexDirection: "row", gap: 8 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           <Pressable style={ctx.s.kindTile} onPress={() => setScenario({ extraMonthly: 5000 })}><Text style={ctx.s.meta}>+₹5k income</Text></Pressable>
           <Pressable style={ctx.s.kindTile} onPress={() => setScenario({ cutPercent: 15 })}><Text style={ctx.s.meta}>Cut spend 15%</Text></Pressable>
           <Pressable style={ctx.s.kindTile} onPress={() => setScenario({ extendFlexible: 12 })}><Text style={ctx.s.meta}>+12mo flexible</Text></Pressable>

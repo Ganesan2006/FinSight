@@ -5,7 +5,7 @@
 // Full supporting & system screen architecture.
 // ============================================================
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { BackHandler, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StatusBar, Text, TextInput, View } from "react-native";
+import { BackHandler, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StatusBar, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
@@ -17,7 +17,7 @@ import { Badge, Chips, Ctx, Glass } from "./src/components/glass/primitives";
 import { AdaptiveDialog } from "./src/components/web/WebDialog";
 import { WebSpinner } from "./src/components/web/WebSpinner";
 import { StartupSmsPrompt } from "./src/components/sms/StartupSmsPrompt";
-import { EMERALD, makeGlassStyles, PURE_WHITE, themes } from "./src/theme/glass";
+import { EMERALD, getLayoutInfo, makeGlassStyles, PURE_WHITE, themes } from "./src/theme/glass";
 import { formatCurrency, localIsoDate } from "./src/lib/format";
 import { useAppEngine, Engine, Tab } from "./src/lib/engine";
 import { scheduleTask } from "./src/lib/webScheduling";
@@ -57,13 +57,39 @@ const MORE_ITEMS = [
   { title: "Help & support", desc: "How the app thinks", icon: CircleHelp, tab: "" },
 ];
 
+function AmbientOrbs({ ctx }: { ctx: Ctx }) {
+  if (Platform.OS === "web") {
+    const webOrb = (alpha: number): any => ({
+      backgroundImage: `radial-gradient(circle, rgba(20, 130, 81, ${alpha}) 0%, rgba(20, 130, 81, ${alpha * 0.28}) 44%, transparent 72%)`,
+      filter: "blur(36px)",
+    });
+    const isDark = ctx.T.name === "dark";
+    return (
+      <>
+        <View style={[ctx.s.orbA, webOrb(isDark ? 0.36 : 0.22)]} pointerEvents="none" />
+        <View style={[ctx.s.orbB, webOrb(isDark ? 0.24 : 0.14)]} pointerEvents="none" />
+        <View style={[ctx.s.orbC, webOrb(isDark ? 0.18 : 0.10)]} pointerEvents="none" />
+      </>
+    );
+  }
+  return (
+    <>
+      <LinearGradient colors={ctx.T.orbA as any} style={ctx.s.orbA} pointerEvents="none" />
+      <LinearGradient colors={ctx.T.orbB as any} style={ctx.s.orbB} pointerEvents="none" />
+      <LinearGradient colors={ctx.T.orbC as any} style={ctx.s.orbC} pointerEvents="none" />
+    </>
+  );
+}
+
 export default function App() {
   const E = useAppEngine();
+  const { width, height } = useWindowDimensions();
 
   const ctx: Ctx = useMemo(() => {
     const T = themes[E.themeName];
-    return { s: makeGlassStyles(T), T, money: (n: number, currency?: string) => formatCurrency(n, currency || E.currency), iso, fmtDate };
-  }, [E.themeName, E.currency]);
+    const layout = getLayoutInfo(width, height);
+    return { s: makeGlassStyles(T, width, height), T, layout, money: (n: number, currency?: string) => formatCurrency(n, currency || E.currency), iso, fmtDate };
+  }, [E.themeName, E.currency, width, height]);
 
   const [mountedTabs, setMountedTabs] = useState<Tab[]>(["Spend"]);
 
@@ -132,8 +158,7 @@ export default function App() {
       <SafeAreaProvider>
         <SafeAreaView style={ctx.s.safe} edges={["top", "left", "right"]}>
           <View style={[ctx.s.bg, { justifyContent: "center", gap: 14 }]}>
-            <LinearGradient colors={ctx.T.orbA as any} style={ctx.s.orbA} pointerEvents="none" />
-            <LinearGradient colors={ctx.T.orbB as any} style={ctx.s.orbB} pointerEvents="none" />
+            <AmbientOrbs ctx={ctx} />
             <View style={ctx.s.mark}><Sparkles size={18} color={PURE_WHITE} /></View>
             <WebSpinner label="Loading your workspace" color={EMERALD} />
             <Text style={ctx.s.sub}>Loading your workspace…</Text>
@@ -226,17 +251,15 @@ export default function App() {
         <StatusBar barStyle={ctx.T.name === "dark" ? "light-content" : "dark-content"} backgroundColor="transparent" translucent />
         <View style={ctx.s.bg}>
           {/* Atmospheric 30% emerald refraction orbs behind iPhone Liquid Glass planes */}
-          <LinearGradient colors={ctx.T.orbA as any} style={ctx.s.orbA} pointerEvents="none" />
-          <LinearGradient colors={ctx.T.orbB as any} style={ctx.s.orbB} pointerEvents="none" />
-          <LinearGradient colors={ctx.T.orbC as any} style={ctx.s.orbC} pointerEvents="none" />
+          <AmbientOrbs ctx={ctx} />
 
           <View style={ctx.s.phoneShell}>
             {/* Top Navigation Chrome */}
             <View style={ctx.s.top}>
               <View style={ctx.s.mark}><Sparkles size={16} color={PURE_WHITE} /></View>
-              <Text style={ctx.s.brand}>Finance <Text style={{ color: ctx.T.muted, fontWeight: "400" }}>Copilot</Text></Text>
+              <Text style={ctx.s.brand} numberOfLines={1}>Finance <Text style={{ color: ctx.T.muted, fontWeight: "400" }}>Copilot</Text></Text>
               {E.syncing && !E.offline && <Badge ctx={ctx} label="Syncing" solid />}
-              <View style={{ flex: 1 }} />
+              <View style={{ flex: 1, minWidth: 4 }} />
               <Pressable accessibilityRole="button" accessibilityLabel="Search workspace" style={ctx.s.topButton} onPress={() => { E.setTab("Spend"); E.setSubpage("Search"); }}>
                 <Search size={18} color={ctx.T.text} />
               </Pressable>
@@ -276,12 +299,14 @@ export default function App() {
               ) : (
                 renderTabByName(E.tab)
               )}
-              <View style={{ height: 148 }} />
+              <View style={{ height: ctx.layout.isShort ? 124 : 150 }} />
             </ScrollView>
 
             {!!E.toast && (
-              <View pointerEvents="none" style={{ position: "absolute", bottom: 98, left: 20, right: 20, backgroundColor: EMERALD, borderColor: "rgba(255,255,255,0.28)", borderWidth: 1, borderRadius: 999, paddingVertical: 11, paddingHorizontal: 18 }}>
-                <Text style={{ color: PURE_WHITE, fontSize: 12, fontWeight: "600", textAlign: "center" }}>{E.toast}</Text>
+              <View pointerEvents="none" style={{ position: "absolute", bottom: ctx.layout.isShort ? 84 : 98, left: ctx.layout.pad, right: ctx.layout.pad, alignItems: "center" }}>
+                <View style={{ backgroundColor: EMERALD, borderColor: "rgba(255,255,255,0.28)", borderWidth: 1, borderRadius: 999, paddingVertical: 11, paddingHorizontal: 18, maxWidth: 460 }}>
+                  <Text style={{ color: PURE_WHITE, fontSize: 12, fontWeight: "600", textAlign: "center" }}>{E.toast}</Text>
+                </View>
               </View>
             )}
 
@@ -289,17 +314,19 @@ export default function App() {
             <Pressable accessibilityRole="button" accessibilityLabel="Quick Add" style={ctx.s.fab} onPress={() => E.openQuickAdd("")}>
               <LinearGradient colors={ctx.T.fabGrad as any} style={ctx.s.fabGrad}>
                 <Plus size={18} color={ctx.T.fabText} />
-                <Text style={ctx.s.fabText}>Quick Add</Text>
+                {!ctx.layout.isCompact && <Text style={ctx.s.fabText}>Quick Add</Text>}
               </LinearGradient>
             </Pressable>
 
             {/* Floating iPhone Glass 5-Tab Navigation Dock */}
-            <View style={[ctx.s.navWrap, webGlassNav]}>
-              {Platform.OS === "android" ? (
-                <View style={ctx.s.nav}>{navItems}</View>
-              ) : (
-                <BlurView intensity={64} tint={ctx.T.name as any} style={ctx.s.nav}>{navItems}</BlurView>
-              )}
+            <View pointerEvents="box-none" style={ctx.s.navOuter}>
+              <View style={[ctx.s.navWrap, webGlassNav]}>
+                {Platform.OS === "android" ? (
+                  <View style={ctx.s.nav}>{navItems}</View>
+                ) : (
+                  <BlurView intensity={64} tint={ctx.T.name as any} style={ctx.s.nav}>{navItems}</BlurView>
+                )}
+              </View>
             </View>
           </View>
 
@@ -696,8 +723,7 @@ function AuthGate({ E, ctx }: { E: Engine; ctx: Ctx }) {
         <StatusBar barStyle={ctx.T.name === "dark" ? "light-content" : "dark-content"} backgroundColor="transparent" translucent />
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
           <View style={ctx.s.bg}>
-            <LinearGradient colors={ctx.T.orbA as any} style={ctx.s.orbA} pointerEvents="none" />
-            <LinearGradient colors={ctx.T.orbB as any} style={ctx.s.orbB} pointerEvents="none" />
+            <AmbientOrbs ctx={ctx} />
             <ScrollView style={{ width: "100%", maxWidth: 460 }} contentContainerStyle={ctx.s.auth} keyboardShouldPersistTaps="handled">
               <Glass ctx={ctx} style={{ borderRadius: 30, padding: 6 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 16 }}>

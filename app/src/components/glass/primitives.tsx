@@ -1,13 +1,14 @@
 // iPhone Liquid Glass UI Primitives — strict 60/30/10 White, Emerald, Obsidian.
 import React from "react";
-import { Modal, Platform, Pressable, ScrollView, Text, TextInput, View, ViewStyle } from "react-native";
+import { Modal, Platform, Pressable, ScrollView, StyleProp, Text, TextInput, View, ViewStyle } from "react-native";
 import { BlurView } from "expo-blur";
 import { ChevronRight, X } from "lucide-react-native";
-import { EMERALD, GlassStyles, GlassTheme, PURE_WHITE } from "../../theme/glass";
+import { EMERALD, GlassStyles, GlassTheme, LayoutInfo, PURE_WHITE } from "../../theme/glass";
 
 export interface Ctx {
   s: GlassStyles;
   T: GlassTheme;
+  layout: LayoutInfo;
   money: (n: number, currency?: string) => string;
   iso: (offsetDays?: number) => string;
   fmtDate: (d: string) => string;
@@ -18,14 +19,14 @@ const webGlassBackdrop: any =
     ? { backdropFilter: "blur(24px) saturate(160%)", WebkitBackdropFilter: "blur(24px) saturate(160%)" }
     : {};
 
-export function Glass({ ctx, children, style }: { ctx: Ctx; children: React.ReactNode; style?: ViewStyle }) {
+export function Glass({ ctx, children, style, contentStyle }: { ctx: Ctx; children: React.ReactNode; style?: StyleProp<ViewStyle>; contentStyle?: StyleProp<ViewStyle> }) {
   const androidSolid = Platform.OS === "android";
   return (
     <View style={[ctx.s.glassWrap, webGlassBackdrop, style]}>
       {androidSolid ? (
-        <View style={ctx.s.glass}>{children}</View>
+        <View style={[ctx.s.glass, contentStyle]}>{children}</View>
       ) : (
-        <BlurView intensity={ctx.T.cardBlurIntensity} tint={ctx.T.name as any} style={ctx.s.glass}>
+        <BlurView intensity={ctx.T.cardBlurIntensity} tint={ctx.T.name as any} style={[ctx.s.glass, contentStyle]}>
           {children}
         </BlurView>
       )}
@@ -127,11 +128,11 @@ export function Row({
           <Text style={{ color: iconColor, fontWeight: "700", fontSize: 12 }}>{title.slice(0, 1).toUpperCase()}</Text>
         )}
       </View>
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={ctx.s.title}>{title}</Text>
         {!!sub && <Text style={[ctx.s.meta, { marginTop: 2 }]} numberOfLines={2}>{sub}</Text>}
       </View>
-      {!!amount && <Text style={[ctx.s.value, { color: amountColor }]}>{amount}</Text>}
+      {!!amount && <Text style={[ctx.s.value, { color: amountColor, flexShrink: 0 }]}>{amount}</Text>}
       {right}
     </>
   );

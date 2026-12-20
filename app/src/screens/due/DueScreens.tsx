@@ -39,15 +39,20 @@ export function DueTab({ E, ctx }: ScreenProps) {
         </Glass>
       </View>
 
-      <Section ctx={ctx} title="You owe" right="Add due" onPress={() => E.setSubpage("Add due")} />
-      <Glass ctx={ctx} style={ctx.s.card}>
-        {youOwe.length ? youOwe.map((d) => <DueRow key={d.id} ctx={ctx} E={E} d={d} />) : <EmptyState ctx={ctx} text="No outstanding dues where you owe money." />}
-      </Glass>
-
-      <Section ctx={ctx} title="Owed to you" right="Add due" onPress={() => E.setSubpage("Add due")} />
-      <Glass ctx={ctx} style={ctx.s.card}>
-        {owedToYou.length ? owedToYou.map((d) => <DueRow key={d.id} ctx={ctx} E={E} d={d} />) : <EmptyState ctx={ctx} text="Nobody owes you money right now." />}
-      </Glass>
+      <View style={ctx.s.bentoRow}>
+        <View style={ctx.s.bentoCol}>
+          <Section ctx={ctx} title="You owe" right="Add due" onPress={() => E.setSubpage("Add due")} />
+          <Glass ctx={ctx} style={ctx.s.card}>
+            {youOwe.length ? youOwe.map((d) => <DueRow key={d.id} ctx={ctx} E={E} d={d} />) : <EmptyState ctx={ctx} text="No outstanding dues where you owe money." />}
+          </Glass>
+        </View>
+        <View style={ctx.s.bentoCol}>
+          <Section ctx={ctx} title="Owed to you" right="Add due" onPress={() => E.setSubpage("Add due")} />
+          <Glass ctx={ctx} style={ctx.s.card}>
+            {owedToYou.length ? owedToYou.map((d) => <DueRow key={d.id} ctx={ctx} E={E} d={d} />) : <EmptyState ctx={ctx} text="Nobody owes you money right now." />}
+          </Glass>
+        </View>
+      </View>
 
       <Text style={ctx.s.help}>
         ⚠ Due ≠ Bill. This tab tracks one-off personal lending between people (friends, clients, loans). Scheduled recurring obligations like rent or Netflix live in the Bill tab.
