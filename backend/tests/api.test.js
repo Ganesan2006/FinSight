@@ -249,3 +249,34 @@ test("GET /api/sms/preview/latest and POST /api/sms/dismiss forward and validate
     }
   });
 });
+
+test("account deletion purger suppresses repeated transient DNS errors without crashing", async () => {
+  const { purgeDueAccounts } = require("../service/account-deletion.service");
+  let attempts = 0;
+  mockDb.purgeDueAccounts = async () => {
+    attempts += 1;
+    if (attempts <= 2) {
+      const err = new Error("Supabase unreachable [ENOTFOUND yrqyzbejhihlrsnsonyq.supabase.co]: check DNS/internet connectivity");
+      err.isTransientNetwork = true;
+      throw err;
+    }
+    return 0;
+  };
+  const warnings = [];
+  const origWarn = console.warn;
+  const origError = console.error;
+  const errors = [];
+  console.warn = (...args) => warnings.push(args.join(" "));
+  console.error = (...args) => errors.push(args.join(" "));
+  try {
+    assert.equal(await purgeDueAccounts(), false);
+    assert.equal(await purgeDueAccounts(), false);
+    assert.equal(await purgeDueAccounts(), true);
+    assert.equal(errors.length, 0);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /No account deletion was triggered/);
+  } finally {
+    console.warn = origWarn;
+    console.error = origError;
+  }
+});

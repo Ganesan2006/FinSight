@@ -72,9 +72,13 @@ export function Section({ ctx, title, right, onPress }: { ctx: Ctx; title: strin
     <View style={ctx.s.section}>
       <Text style={ctx.s.h2}>{title}</Text>
       {!!right && (
-        <Pressable accessibilityRole={onPress ? "button" : "text"} onPress={onPress} hitSlop={8}>
+        onPress ? (
+          <Pressable accessibilityRole="button" onPress={onPress} hitSlop={8}>
+            <Text style={ctx.s.link}>{right}</Text>
+          </Pressable>
+        ) : (
           <Text style={ctx.s.link}>{right}</Text>
-        </Pressable>
+        )
       )}
     </View>
   );

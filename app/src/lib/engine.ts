@@ -336,38 +336,38 @@ export function useAppEngine() {
   // ---------- REST sync helpers ----------
   const hydrateFromSync = (p: rest.SyncPayload) => {
     const accMap: Record<string, string> = {};
-    setAccounts((p.accounts || []).map((a: any) => { accMap[a.id] = a.name; return { id: a.id, name: a.name, type: a.type, balance: Number(a.balance || 0), currency: a.currency || p.profile?.currency || "INR", institutionName: a.institution_name || null, accountMask: a.account_mask || null }; }));
+    setAccounts((p.accounts || []).map((a: any) => { accMap[a.id] = a.name || "Account"; return { id: a.id, name: a.name || "Account", type: a.type || "bank", balance: Number(a.balance || 0), currency: a.currency || p.profile?.currency || "INR", institutionName: a.institution_name || null, accountMask: a.account_mask || null }; }));
     setTx((p.transactions || []).map((t: any) => ({
-      id: t.id, title: t.title || t.description || t.category, category: t.category, amount: Number(t.amount),
+      id: t.id, title: t.title || t.description || t.category || "Transaction", category: t.category || "Other", amount: Number(t.amount || 0),
       currency: t.currency || "INR", toAmount: t.to_amount == null ? undefined : Number(t.to_amount), toCurrency: t.to_currency, exchangeRate: t.exchange_rate == null ? undefined : Number(t.exchange_rate),
-      kind: t.type, date: String(t.date || "").slice(0, 10), note: t.note || "", accountId: t.account_id, accountName: accMap[t.account_id], accountMask: (p.accounts || []).find((a: any) => a.id === t.account_id)?.account_mask || null, source: t.source || "manual",
+      kind: (t.type || "expense") as Tx["kind"], date: String(t.date || "").slice(0, 10), note: t.note || "", accountId: t.account_id, accountName: accMap[t.account_id], accountMask: (p.accounts || []).find((a: any) => a.id === t.account_id)?.account_mask || null, source: t.source || "manual",
       toAccountId: t.to_account_id, toAccountName: accMap[t.to_account_id],
     })));
     setDues((p.dues || []).map((d: any) => ({
-      id: d.id, person: d.person_name, amount: Number(d.amount), paid: Number(d.paid_amount || 0), currency: d.currency || "INR",
-      direction: d.direction, date: String(d.due_date || "").slice(0, 10), note: d.note || "",
+      id: d.id, person: d.person_name || "Contact", amount: Number(d.amount || 0), paid: Number(d.paid_amount || 0), currency: d.currency || "INR",
+      direction: (d.direction || "i_owe") as Due["direction"], date: String(d.due_date || "").slice(0, 10), note: d.note || "",
     })));
     setAssets((p.investments || []).map((a: any) => ({
-      id: a.id, name: a.asset_name, type: a.type, invested: Number(a.invested_amount), value: Number(a.current_value), currency: a.currency || "INR", purchaseDate: a.purchase_date ? String(a.purchase_date).slice(0, 10) : undefined,
+      id: a.id, name: a.asset_name || "Investment", type: a.type || "other", invested: Number(a.invested_amount || 0), value: Number(a.current_value || 0), currency: a.currency || "INR", purchaseDate: a.purchase_date ? String(a.purchase_date).slice(0, 10) : undefined,
     })));
     setGoals((p.goals || []).map((g: any) => ({
-      id: g.id, name: g.name, target: Number(g.target_amount), saved: Number(g.current_amount || 0), currency: g.currency || "INR",
+      id: g.id, name: g.name || "Goal", target: Number(g.target_amount || 0), saved: Number(g.current_amount || 0), currency: g.currency || "INR",
       date: String(g.target_date || "").slice(0, 10),
       priority: ((String(g.priority || "important").charAt(0).toUpperCase() + String(g.priority || "important").slice(1).toLowerCase()) as Priority),
     })));
     const gc: Record<string, GoalContribution[]> = {};
     (p.goalContributions || []).forEach((x: any) => {
       const k = x.goal_id;
-      (gc[k] = gc[k] || []).push({ id: x.id, goal_id: k, amount: Number(x.amount), currency: x.currency || "INR", date: String(x.date || x.created_at || "").slice(0, 10), note: x.note || "" });
+      (gc[k] = gc[k] || []).push({ id: x.id, goal_id: k, amount: Number(x.amount || 0), currency: x.currency || "INR", date: String(x.date || x.created_at || "").slice(0, 10), note: x.note || "" });
     });
     setGoalContributions(gc);
     setBills((p.bills || []).map((b: any) => ({
-      id: b.id, name: b.name, amount: Number(b.amount), frequency: b.frequency,
-      currency: b.currency || "INR", category: b.category || "Bills", date: String(b.next_due_date || "").slice(0, 10), status: b.status, accountId: b.account_id, reminderDays: b.reminder_days ?? 3,
+      id: b.id, name: b.name || "Bill", amount: Number(b.amount || 0), frequency: b.frequency || "monthly",
+      currency: b.currency || "INR", category: b.category || "Bills", date: String(b.next_due_date || "").slice(0, 10), status: b.status || "upcoming", accountId: b.account_id, reminderDays: b.reminder_days ?? 3,
     })));
-    setBillOccurrences((p.billOccurrences || []).map((x: any) => ({ ...x, amount: Number(x.amount), due_date: String(x.due_date || "").slice(0, 10) })));
-    setCategories((p.categories || []).map((c: any) => ({ id: c.id, name: c.name, type: c.type, budgetLimit: Number(c.budget_limit || 0) })));
-    setBudgets((p.budgets || []).map((b: any) => ({ ...b, amount: Number(b.amount), carry_in: Number(b.carry_in || 0) })));
+    setBillOccurrences((p.billOccurrences || []).map((x: any) => ({ ...x, amount: Number(x.amount || 0), due_date: String(x.due_date || "").slice(0, 10), status: x.status || "upcoming" })));
+    setCategories((p.categories || []).map((c: any) => ({ id: c.id, name: c.name || "Other", type: c.type || "expense", budgetLimit: Number(c.budget_limit || 0) })));
+    setBudgets((p.budgets || []).map((b: any) => ({ ...b, category: b.category || "Other", period_start: String(b.period_start || ""), amount: Number(b.amount || 0), carry_in: Number(b.carry_in || 0) })));
     const dp: Record<string, DuePayment[]> = {};
     (p.duePayments || []).forEach((x: any) => { const k = x.due_id; (dp[k] = dp[k] || []).push({ id: x.id, due_id: k, amount: Number(x.amount), currency: x.currency || "INR", note: x.note || "", date: String(x.date || x.payment_date || x.created_at || "").slice(0, 10) }); });
     setDuePayments(dp);

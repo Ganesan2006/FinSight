@@ -19,15 +19,75 @@ if (SUPABASE_KEY.split(".").length === 3) {
   }
 }
 const { createClient } = require("@supabase/supabase-js");
+
+const TRANSIENT_FETCH_CODES = new Set([
+  "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EPIPE", "EAI_AGAIN",
+  "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_SOCKET", "UND_ERR_HEADERS_TIMEOUT",
+]);
+
+function extractFetchFailureInfo(error) {
+  const cause = error?.cause;
+  const code = cause?.code || error?.code || "";
+  const hostname = cause?.hostname || "";
+  const detail = cause?.message || error?.message || "fetch failed";
+  const isNetwork =
+    TRANSIENT_FETCH_CODES.has(code)
+    || /fetch failed|network|enotfound|eai_again|etimedout|econnrefused|econnreset/i.test(`${error?.message || ""} ${detail}`);
+  return { isNetwork, code, hostname, detail };
+}
+
+async function resilientSupabaseFetch(input, init) {
+  let lastError;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return await fetch(input, init);
+    } catch (error) {
+      lastError = error;
+      const { isNetwork, code } = extractFetchFailureInfo(error);
+      const canRetry =
+        attempt === 0
+        && isNetwork
+        && ["ECONNRESET", "ETIMEDOUT", "EPIPE", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET"].includes(code);
+      if (!canRetry) break;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+  const info = extractFetchFailureInfo(lastError);
+  if (info.isNetwork) {
+    const label = info.code || "NETWORK_ERROR";
+    const hostPart = info.hostname ? ` (${info.hostname})` : "";
+    const wrapped = new Error(`Supabase unreachable [${label}${hostPart}]: check DNS/internet connectivity`);
+    wrapped.code = info.code || "SUPABASE_UNREACHABLE";
+    wrapped.isTransientNetwork = true;
+    wrapped.cause = lastError;
+    throw wrapped;
+  }
+  throw lastError;
+}
+
+function makeDbError(pgError) {
+  const rawMessage = pgError?.message || String(pgError || "Database error");
+  const details = pgError?.details ? ` (${pgError.details})` : "";
+  const isTransientNetwork =
+    /Supabase unreachable|fetch failed|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNREFUSED|ECONNRESET/i.test(`${rawMessage} ${details}`);
+  const err = new Error(isTransientNetwork && !rawMessage.includes("Supabase unreachable")
+    ? `Supabase unreachable: ${rawMessage}${details}`
+    : rawMessage);
+  err.isTransientNetwork = isTransientNetwork;
+  return err;
+}
+
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: false },
+  global: { fetch: resilientSupabaseFetch },
 });
 const uid = () => crypto.randomUUID();
 
 // ---------- generic helpers ----------
 async function list(table, userId) {
   const { data, error } = await sb.from(table).select("*").eq("user_id", userId).order("created_at", { ascending: true });
-  if (error) throw new Error(error.message);
+  if (error) throw makeDbError(error);
   return data || [];
 }
 async function listTransactionPage(userId, filters = {}) {
@@ -50,61 +110,61 @@ async function listTransactionPage(userId, filters = {}) {
   else if (ors.length > 1) query = query.or(`and(${ors.join(",")})`);
   const from = (page - 1) * limit;
   const { data, error, count } = await query.range(from, from + limit - 1);
-  if (error) throw new Error(error.message);
+  if (error) throw makeDbError(error);
   return { data: data || [], total: count || 0, page, limit };
 }
 async function insert(table, row) {
   const full = { id: row.id || uid(), ...row };
   const { data, error } = await sb.from(table).insert(full).select("*").single();
-  if (error) throw new Error(error.message);
+  if (error) throw makeDbError(error);
   return data;
 }
 async function upsert(table, row, onConflict) {
   const { data, error } = await sb.from(table).upsert(row, { onConflict }).select("*").single();
-  if (error) throw new Error(error.message);
+  if (error) throw makeDbError(error);
   return data;
 }
 async function update(table, id, patch) {
   const { data, error } = await sb.from(table).update(patch).eq("id", id).select("*").single();
-  if (error) throw new Error(error.message);
+  if (error) throw makeDbError(error);
   return data;
 }
 async function remove(table, id) {
   const { error } = await sb.from(table).delete().eq("id", id);
-  if (error) throw new Error(error.message);
+  if (error) throw makeDbError(error);
   return true;
 }
 async function byId(table, id) {
   const { data, error } = await sb.from(table).select("*").eq("id", id).maybeSingle();
-  if (error) throw new Error(error.message);
+  if (error) throw makeDbError(error);
   return data;
 }
 async function rpc(name, params) {
   const { data, error } = await sb.rpc(name, params);
-  if (error) throw new Error(error.message);
+  if (error) throw makeDbError(error);
   return data;
 }
 
 // ---------- users (custom SQL auth — no supabase.auth) ----------
 async function findUserByEmail(email) {
   const { data, error } = await sb.from("users").select("*").eq("email", email.toLowerCase()).maybeSingle();
-  if (error) throw new Error(error.message);
+  if (error) throw makeDbError(error);
   return data;
 }
 async function findUserByToken(column, tokenHash) {
   if (!["email_verification_token_hash", "password_reset_token_hash"].includes(column)) throw new Error("Invalid token lookup");
   const { data, error } = await sb.from("users").select("*").eq(column, tokenHash).maybeSingle();
-  if (error) throw new Error(error.message);
+  if (error) throw makeDbError(error);
   return data;
 }
 async function listImportBatches(userId) {
   const { data, error } = await sb.from("import_batches").select("*").eq("user_id", userId).order("created_at", { ascending: false }).limit(20);
-  if (error) throw new Error(error.message);
+  if (error) throw makeDbError(error);
   return data || [];
 }
 async function listDuePaymentsForDue(userId, dueId) {
   const { data, error } = await sb.from("due_payments").select("id,amount").eq("user_id", userId).eq("due_id", dueId);
-  if (error) throw new Error(error.message);
+  if (error) throw makeDbError(error);
   return data || [];
 }
 async function getPreviousBudgetCarryIn(userId, category, currency, previousStart, previousEnd) {
@@ -112,7 +172,7 @@ async function getPreviousBudgetCarryIn(userId, category, currency, previousStar
     .select("rollover_enabled,carry_in,amount")
     .eq("user_id", userId).eq("category", category).eq("currency", currency).eq("period_start", previousStart)
     .maybeSingle();
-  if (budgetError) throw new Error(budgetError.message);
+  if (budgetError) throw makeDbError(budgetError);
   if (!prior?.rollover_enabled) return 0;
 
   const [{ data: txs, error: txErr }, { data: payments, error: payErr }, { data: bills, error: billErr }] = await Promise.all([
@@ -120,9 +180,9 @@ async function getPreviousBudgetCarryIn(userId, category, currency, previousStar
     sb.from("bill_payments").select("bill_id,amount").eq("user_id", userId).is("transaction_id", null).eq("currency", currency).gte("date", previousStart).lt("date", previousEnd),
     sb.from("bills").select("id").eq("user_id", userId).eq("category", category),
   ]);
-  if (txErr) throw new Error(txErr.message);
-  if (payErr) throw new Error(payErr.message);
-  if (billErr) throw new Error(billErr.message);
+  if (txErr) throw makeDbError(txErr);
+  if (payErr) throw makeDbError(payErr);
+  if (billErr) throw makeDbError(billErr);
 
   const matchingBills = new Set((bills || []).map((b) => b.id));
   const txSpend = (txs || []).reduce((sum, item) => sum + Number(item.amount), 0);
@@ -130,12 +190,16 @@ async function getPreviousBudgetCarryIn(userId, category, currency, previousStar
   return Number(prior.carry_in || 0) + Number(prior.amount) - (txSpend + billSpend);
 }
 async function purgeDueAccounts(now = new Date().toISOString()) {
-  const { data, error } = await sb.from("users").select("id").lte("deletion_scheduled_at", now);
-  if (error) throw new Error(error.message);
+  const { data, error } = await sb
+    .from("users")
+    .select("id")
+    .not("deletion_scheduled_at", "is", null)
+    .lte("deletion_scheduled_at", now);
+  if (error) throw makeDbError(error);
   let deleted = 0;
   for (const user of data || []) {
     const result = await sb.from("users").delete().eq("id", user.id);
-    if (result.error) throw new Error(result.error.message);
+    if (result.error) throw makeDbError(result.error);
     deleted++;
   }
   return deleted;
@@ -144,19 +208,19 @@ async function createUser(row) { return insert("users", row); }
 async function getSubscription(userId) {
   const defaults = { user_id: userId, plan: "free", status: "active", billing_cycle: "monthly", current_period_end: null };
   const { data, error } = await sb.from("subscriptions").select("*").eq("user_id", userId).maybeSingle();
-  if (error) throw new Error(error.message);
+  if (error) throw makeDbError(error);
   return data || defaults;
 }
 async function saveSubscription(userId, patch) {
   const existing = await getSubscription(userId);
   const updated = { ...existing, ...patch, user_id: userId, updated_at: new Date().toISOString() };
   const { data, error } = await sb.from("subscriptions").upsert(updated, { onConflict: "user_id" }).select("*").single();
-  if (error) throw new Error(error.message);
+  if (error) throw makeDbError(error);
   return data;
 }
 async function findProfile(userId) {
   const { data, error } = await sb.from("profiles").select("*").eq("id", userId).maybeSingle();
-  if (error) throw new Error(error.message);
+  if (error) throw makeDbError(error);
   return data;
 }
 async function upsertProfile(userId, patch) {

@@ -31,7 +31,49 @@ import { AddBillScreen, BillDetailScreen, BillTab } from "./src/screens/bill/Bil
 import { BudgetsScreen, DataScreen, ExchangeRatesScreen, HelpScreen, NotificationsScreen, ReportsScreen, SearchScreen, SettingsScreen, SubscriptionScreen } from "./src/screens/system/SystemScreens";
 
 const iso = localIsoDate;
-const fmtDate = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+const fmtDate = (d: string) => {
+  if (!d) return "—";
+  const parsed = new Date(`${String(d).slice(0, 10)}T12:00:00`);
+  return Number.isNaN(parsed.getTime())
+    ? String(d)
+    : parsed.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+};
+
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: Error | null }
+> {
+  state = { error: null as Error | null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error) {
+    console.error("[Finsight UI error]", error);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <View style={{ flex: 1, backgroundColor: PALETTE.darkSurface, justifyContent: "center", alignItems: "center", padding: 24 }}>
+        <View style={{ maxWidth: 420, width: "100%", borderRadius: RADII.lg, borderWidth: 1, borderColor: PALETTE.error, backgroundColor: PALETTE.errorContainer, padding: 20, gap: 10 }}>
+          <Text style={{ fontSize: 18, fontWeight: "700", color: PALETTE.onErrorContainer }}>Something went wrong</Text>
+          <Text style={{ fontSize: 13, lineHeight: 19, color: PALETTE.onErrorContainer }}>
+            {this.state.error?.message || "Unexpected rendering error."}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => this.setState({ error: null })}
+            style={{ alignSelf: "flex-start", marginTop: 6, paddingHorizontal: 16, paddingVertical: 10, borderRadius: RADII.full, backgroundColor: PALETTE.emeraldPrimary }}
+          >
+            <Text style={{ color: PURE_WHITE, fontWeight: "600", fontSize: 14 }}>Recover screen</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+}
 
 const TABS = [
   { name: "Spend", icon: Wallet },
@@ -97,6 +139,16 @@ function AmbientOrbs({ ctx }: { ctx: Ctx }) {
 }
 
 export default function App() {
+  return (
+    <SafeAreaProvider>
+      <AppErrorBoundary>
+        <AppRoot />
+      </AppErrorBoundary>
+    </SafeAreaProvider>
+  );
+}
+
+function AppRoot() {
   const E = useAppEngine();
   const { width, height } = useWindowDimensions();
 
@@ -180,19 +232,17 @@ export default function App() {
 
   if (!E.profileLoaded) {
     return (
-      <SafeAreaProvider>
-        <SafeAreaView style={ctx.s.safe} edges={["top", "left", "right"]}>
-          <View style={[ctx.s.bg, { justifyContent: "center", alignItems: "center", gap: 14 }]}>
-            <AmbientOrbs ctx={ctx} />
-            <View style={[ctx.s.mark, { width: 64, height: 64, borderRadius: RADII.lg }]}>
-              <Wallet size={28} color={PURE_WHITE} />
-            </View>
-            <Text style={[TYPOGRAPHY.headlineMd, { color: ctx.T.onSurface }]}>Finsight</Text>
-            <WebSpinner label="Loading your workspace" color={PALETTE.emeraldPrimary} />
-            <Text style={ctx.s.sub}>Loading your workspace…</Text>
+      <SafeAreaView style={ctx.s.safe} edges={["top", "left", "right"]}>
+        <View style={[ctx.s.bg, { justifyContent: "center", alignItems: "center", gap: 14 }]}>
+          <AmbientOrbs ctx={ctx} />
+          <View style={[ctx.s.mark, { width: 64, height: 64, borderRadius: RADII.lg }]}>
+            <Wallet size={28} color={PURE_WHITE} />
           </View>
-        </SafeAreaView>
-      </SafeAreaProvider>
+          <Text style={[TYPOGRAPHY.headlineMd, { color: ctx.T.onSurface }]}>Finsight</Text>
+          <WebSpinner label="Loading your workspace" color={PALETTE.emeraldPrimary} />
+          <Text style={ctx.s.sub}>Loading your workspace…</Text>
+        </View>
+      </SafeAreaView>
     );
   }
 
@@ -315,8 +365,7 @@ export default function App() {
   );
 
   return (
-    <SafeAreaProvider>
-      <SafeAreaView style={ctx.s.safe} edges={["top", "left", "right"]}>
+    <SafeAreaView style={ctx.s.safe} edges={["top", "left", "right"]}>
         <StatusBar barStyle={ctx.T.name === "dark" ? "light-content" : "dark-content"} backgroundColor="transparent" translucent />
         <View style={ctx.s.bg}>
           <AmbientOrbs ctx={ctx} />
@@ -619,7 +668,6 @@ export default function App() {
           <StartupSmsPrompt E={E} ctx={ctx} />
         </View>
       </SafeAreaView>
-    </SafeAreaProvider>
   );
 }
 
@@ -957,8 +1005,7 @@ function AuthGate({ E, ctx }: { E: Engine; ctx: Ctx }) {
   };
 
   return (
-    <SafeAreaProvider>
-      <SafeAreaView style={ctx.s.safe}>
+    <SafeAreaView style={ctx.s.safe}>
         <StatusBar barStyle={ctx.T.name === "dark" ? "light-content" : "dark-content"} backgroundColor="transparent" translucent />
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
           <View style={[ctx.s.bg, { alignItems: "center" }]}>
@@ -1188,6 +1235,5 @@ function AuthGate({ E, ctx }: { E: Engine; ctx: Ctx }) {
           </View>
         </KeyboardAvoidingView>
       </SafeAreaView>
-    </SafeAreaProvider>
   );
 }

@@ -41,14 +41,20 @@ export function scheduleTask<T>(
       }
       Promise.resolve().then(callback).then(resolve, reject);
     }, delay);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        resolve(undefined);
-      },
-      { once: true },
-    );
+    if (signal && typeof signal.addEventListener === "function") {
+      try {
+        signal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            resolve(undefined);
+          },
+          { once: true },
+        );
+      } catch {
+        // Fallback for minimal AbortSignal polyfills on older RN runtimes
+      }
+    }
   });
 }
 

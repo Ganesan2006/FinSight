@@ -14,7 +14,8 @@ from app.main import app, supabase
 class TestEndToEndImport(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.client = TestClient(app)
+        cls.client_cm = TestClient(app)
+        cls.client = cls.client_cm.__enter__()
         cls.db = supabase()
         # Find or create a test user
         user_res = cls.db.table("users").select("id").limit(1).execute()
@@ -31,6 +32,10 @@ class TestEndToEndImport(unittest.TestCase):
         }
         cls.token = jwt.encode(token_payload, get_jwt_secret(), algorithm="HS256")
         cls.headers = {"Authorization": f"Bearer {cls.token}"}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client_cm.__exit__(None, None, None)
 
     def test_full_pipeline_import(self):
         # 6 diverse messages
@@ -84,20 +89,26 @@ class TestEndToEndImport(unittest.TestCase):
         self.assertEqual(response.status_code, 202, f"Error: {response.text}")
         job_id = response.json()["job_id"]
 
-        data = None
-        for _ in range(30):
-            poll = self.client.get(f"/api/sms/preview/{job_id}", headers=self.headers)
-            self.assertEqual(poll.status_code, 200, f"Error: {poll.text}")
-            body = poll.json()
-            if body["status"] in ("completed", "failed"):
-                data = body.get("result")
-                break
-            time.sleep(1.0)
+        try:
+            data = None
+            for _ in range(30):
+                poll = self.client.get(f"/api/sms/preview/{job_id}", headers=self.headers)
+                self.assertEqual(poll.status_code, 200, f"Error: {poll.text}")
+                body = poll.json()
+                if body["status"] in ("completed", "failed"):
+                    data = body.get("result")
+                    break
+                time.sleep(0.5)
 
-        self.assertIsNotNone(data, "SMS preview job did not finish in time")
-        self.assertEqual(data["scanned"], 6)
-        self.assertGreaterEqual(data["ignored"], 2)
-        self.assertGreaterEqual(len(data["candidates"]), 2)
+            self.assertIsNotNone(data, "SMS preview job did not finish in time")
+            self.assertEqual(data["scanned"], 6)
+            self.assertGreaterEqual(data["ignored"], 2)
+            self.assertGreaterEqual(len(data["candidates"]), 2)
+        finally:
+            try:
+                self.db.table("sms_processing_jobs").delete().eq("id", job_id).execute()
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":

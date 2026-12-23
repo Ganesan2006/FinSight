@@ -559,6 +559,52 @@ class TestQueueBatchAndRetry(unittest.TestCase):
         finally:
             app.dependency_overrides.clear()
 
+    def test_transient_dns_failure_in_recovery_loop_and_endpoints_handled_cleanly(self):
+        import httpx
+        from app.main import _resume_durable_jobs
+
+        sleep_calls: list[float] = []
+        call_count = 0
+
+        async def fake_sleep(seconds: float):
+            sleep_calls.append(seconds)
+            if len(sleep_calls) >= 4:
+                raise asyncio.CancelledError
+
+        def flaky_scan():
+            nonlocal call_count
+            call_count += 1
+            if call_count <= 2:
+                raise httpx.ConnectError("[Errno -2] Name or service not known")
+            return []
+
+        with (
+            patch("app.main.asyncio.sleep", side_effect=fake_sleep),
+            patch("app.main._scan_recoverable_jobs", side_effect=flaky_scan),
+            patch("app.main.logger") as mock_logger,
+        ):
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(_resume_durable_jobs())
+
+        # Initial 5s startup wait + backed-off retries; logger.exception is never called for transient DNS errors
+        self.assertGreaterEqual(len(sleep_calls), 3)
+        self.assertEqual(mock_logger.exception.call_count, 0)
+        self.assertEqual(mock_logger.warning.call_count, 1)
+
+        client = TestClient(app, raise_server_exceptions=False)
+        app.dependency_overrides[authenticated_user] = lambda: "user-1"
+        try:
+            class _FailingDb:
+                def table(self, _name):
+                    raise httpx.ConnectError("[Errno -2] Name or service not known")
+
+            with patch("app.main.supabase", return_value=_FailingDb()):
+                resp = client.get("/api/sms/preview/latest")
+                self.assertEqual(resp.status_code, 503)
+                self.assertIn("temporarily unreachable", resp.json()["detail"])
+        finally:
+            app.dependency_overrides.clear()
+
 
 if __name__ == "__main__":
     unittest.main()

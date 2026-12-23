@@ -29,24 +29,65 @@ from app.validator import (
 _preview_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _PREVIEW_CACHE_TTL_SECONDS = 600
 _thread_local = threading.local()
+_client_epoch = 0
+_epoch_lock = threading.Lock()
+_clients_lock = threading.Lock()
+_created_clients: list[Client] = []
 BULK_CHUNK_SIZE = 2000
 DEFAULT_EXPORT_DIR = Path(
     os.getenv("SMS_EXPORT_DIR", str(Path(__file__).resolve().parent.with_name("exports")))
 )
 
 
+def _close_client_quietly(client: Client | None) -> None:
+    if client is None:
+        return
+    try:
+        postgrest = getattr(client, "_postgrest", None)
+        if postgrest is not None and hasattr(postgrest, "aclose"):
+            postgrest.aclose()
+    except Exception:
+        pass
+
+
 def supabase() -> Client:
     """Thread-local Supabase client so asyncio.to_thread DB calls never share an HTTP client across threads."""
+    epoch = _client_epoch
     client = getattr(_thread_local, "supabase", None)
-    if client is None:
+    if client is None or getattr(_thread_local, "epoch", -1) != epoch:
+        if client is not None:
+            _close_client_quietly(client)
         client = create_client(get_supabase_url(), get_supabase_service_key())
         _thread_local.supabase = client
+        _thread_local.epoch = epoch
+        with _clients_lock:
+            _created_clients.append(client)
     return client
 
 
 def reset_supabase_client() -> None:
-    """Discard the current thread-local client after a dropped idle HTTP socket."""
+    """Invalidate pooled HTTP clients across threads after a transient DNS/network/socket failure."""
+    global _client_epoch
+    with _epoch_lock:
+        _client_epoch += 1
+    client = getattr(_thread_local, "supabase", None)
     _thread_local.supabase = None
+    _thread_local.epoch = -1
+    _close_client_quietly(client)
+
+
+def close_all_supabase_clients() -> None:
+    """Close all created Supabase PostgREST HTTP sessions during shutdown."""
+    global _client_epoch
+    with _epoch_lock:
+        _client_epoch += 1
+    _thread_local.supabase = None
+    _thread_local.epoch = -1
+    with _clients_lock:
+        clients = list(_created_clients)
+        _created_clients.clear()
+    for client in clients:
+        _close_client_quietly(client)
 
 
 def _cached_preview(key: str) -> dict[str, Any] | None:

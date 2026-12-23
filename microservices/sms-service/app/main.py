@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import logging
 import os
@@ -13,6 +14,7 @@ from uuid import UUID, uuid4
 
 import jwt
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.classifier import classify_sms
@@ -29,6 +31,7 @@ from app.schemas import (
     SmsMessage,
 )
 from app.service import (
+    close_all_supabase_clients,
     compute_legacy_sms_fingerprint,
     compute_sms_fingerprint,
     convert_bulk_sms,
@@ -40,10 +43,26 @@ from app.service import (
 
 logger = logging.getLogger(__name__)
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    recovery_task = asyncio.create_task(_resume_durable_jobs())
+    try:
+        yield
+    finally:
+        recovery_task.cancel()
+        try:
+            await recovery_task
+        except asyncio.CancelledError:
+            pass
+        close_all_supabase_clients()
+
+
 app = FastAPI(
     title="FinSight Universal Financial SMS Service",
     version="3.0.0",
     description="100% offline, deterministic Universal Bank & Card SMS-to-JSON engine with durable user-reviewed imports.",
+    lifespan=lifespan,
 )
 
 auth_scheme = HTTPBearer(auto_error=False)
@@ -55,9 +74,32 @@ SMS_CLAIM_BATCH_SIZE = 25
 HEX_64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
-def _is_transient_db_error(exc: Exception) -> bool:
-    mod = type(exc).__module__ or ""
-    return isinstance(exc, OSError) or mod.startswith(("httpx", "httpcore", "h2", "ssl"))
+def _iter_exception_chain(exc: BaseException):
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        yield cur
+        cur = cur.__cause__ or cur.__context__
+
+
+def _is_transient_db_error(exc: BaseException) -> bool:
+    for err in _iter_exception_chain(exc):
+        mod = type(err).__module__ or ""
+        if isinstance(err, OSError) or mod.startswith(("httpx", "httpcore", "h2", "ssl", "anyio")):
+            return True
+    return False
+
+
+def _describe_transient_db_error(exc: BaseException) -> str:
+    parts = [f"{type(exc).__name__}: {exc}"]
+    for err in _iter_exception_chain(exc):
+        if err is not exc:
+            text = str(err).strip()
+            if text and text not in parts[0]:
+                parts.append(f"{type(err).__name__}: {text}")
+                break
+    return " | ".join(parts)
 
 
 def _db_call(fn):
@@ -123,19 +165,51 @@ def _scan_recoverable_jobs() -> list[dict[str, Any]]:
 async def _resume_durable_jobs() -> None:
     """Resume unfinished jobs after a process restart; DB rows are the source of truth."""
     await asyncio.sleep(5)
+    transient_failures = 0
     while True:
+        delay_seconds = 10
         try:
-            for job in await asyncio.to_thread(_scan_recoverable_jobs):
+            jobs = await asyncio.to_thread(lambda: _db_call(_scan_recoverable_jobs))
+            if transient_failures > 0:
+                logger.info("Durable SMS queue recovery reconnected to Supabase after %d offline cycle(s).", transient_failures)
+                transient_failures = 0
+            for job in jobs:
                 if job["id"] not in _active_jobs:
                     asyncio.create_task(_run_preview_job(job["id"], job["user_id"]))
-        except Exception:
-            logger.exception("Durable SMS queue recovery scan failed")
-        await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            if _is_transient_db_error(exc):
+                transient_failures += 1
+                reset_supabase_client()
+                delay_seconds = min(120, 10 * (2 ** min(transient_failures - 1, 4)))
+                detail = _describe_transient_db_error(exc)
+                if transient_failures == 1:
+                    logger.warning(
+                        "Durable SMS queue recovery paused (Supabase/DNS unreachable: %s). Retrying with backoff every up to 120s.",
+                        detail,
+                    )
+                else:
+                    logger.debug(
+                        "Durable SMS queue recovery still offline (%d consecutive checks, next retry in %ds): %s",
+                        transient_failures,
+                        delay_seconds,
+                        detail,
+                    )
+            else:
+                logger.exception("Durable SMS queue recovery scan failed")
+        await asyncio.sleep(delay_seconds)
 
 
-@app.on_event("startup")
-async def start_durable_queue_recovery() -> None:
-    asyncio.create_task(_resume_durable_jobs())
+@app.exception_handler(Exception)
+async def handle_transient_db_exception(_request: Request, exc: Exception):
+    if _is_transient_db_error(exc):
+        logger.warning("Supabase/DNS temporarily unreachable during request: %s", _describe_transient_db_error(exc))
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Database temporarily unreachable. Check internet/DNS connectivity and retry."},
+        )
+    raise exc
 
 
 def authenticated_user(credentials: HTTPAuthorizationCredentials | None = Depends(auth_scheme)) -> str:

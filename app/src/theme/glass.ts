@@ -53,11 +53,11 @@ export const EMERALD = PALETTE.emeraldPrimary;
 export const PURE_WHITE = PALETTE.pureWhite;
 
 export const FONT_FAMILY = {
-  display: Platform.select({ web: '"Alata", sans-serif', default: "System" }),
-  headline: Platform.select({ web: '"Alata", sans-serif', default: "System" }),
-  title: Platform.select({ web: '"Instrument Sans", sans-serif', default: "System" }),
-  body: Platform.select({ web: '"Instrument Sans", sans-serif', default: "System" }),
-  label: Platform.select({ web: '"Instrument Sans", sans-serif', default: "System" }),
+  display: Platform.select({ web: '"Alata", sans-serif', ios: "System", default: undefined }),
+  headline: Platform.select({ web: '"Alata", sans-serif', ios: "System", default: undefined }),
+  title: Platform.select({ web: '"Instrument Sans", sans-serif', ios: "System", default: undefined }),
+  body: Platform.select({ web: '"Instrument Sans", sans-serif', ios: "System", default: undefined }),
+  label: Platform.select({ web: '"Instrument Sans", sans-serif', ios: "System", default: undefined }),
   mono: Platform.select({
     web: '"Red Hat Mono", monospace',
     ios: "Menlo",
