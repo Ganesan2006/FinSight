@@ -1,12 +1,9 @@
 // ============================================================
-// REST client — the ONLY bridge between the React Native app
+// REST client — the ONLY bridge between the React Native / Web app
 // (frontend) and the Express API (backend/server.js).
 //   Set EXPO_PUBLIC_API_URL in app/.env.local, e.g.
 //     EXPO_PUBLIC_API_URL=http://192.168.1.5:4000   (LAN device)
 //     EXPO_PUBLIC_API_URL=http://localhost:4000     (web sim)
-// When no URL is configured, authentication and data operations
-// stay unavailable. An authenticated workspace snapshot is cached for read-only
-// access during an API outage; mutations always require the live backend.
 // ============================================================
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -54,6 +51,18 @@ export interface SubscriptionRecord {
   plan_details?: SubscriptionPlan;
 }
 
+export interface SourceCatalogueEntry {
+  provider: string;
+  label: string;
+  desc: string;
+  active: boolean;
+}
+
+export interface SourceCatalogue {
+  brokers: SourceCatalogueEntry[];
+  cards: SourceCatalogueEntry[];
+}
+
 async function storage() { return AsyncStorage; }
 
 export async function getAuthToken(): Promise<string | null> {
@@ -89,7 +98,7 @@ async function request<T = any>(path: string, options: { method?: string; body?:
     res = await fetch(`${API_URL}${path}`, fetchInit);
   } catch (error) {
     const reason = error instanceof Error && error.message ? ` (${error.message})` : "";
-    throw new Error(`Cannot connect to the FinSight backend at ${API_URL || "(not configured)"}${reason}. Check your internet connection and install a production build made with the correct EXPO_PUBLIC_API_URL.`);
+    throw new Error(`Cannot connect to the FinSight backend at ${API_URL || "(not configured)"}${reason}. Check your internet connection and verify EXPO_PUBLIC_API_URL.`);
   }
   const text = await res.text();
   let json: any = null;
@@ -103,6 +112,10 @@ async function request<T = any>(path: string, options: { method?: string; body?:
   }
   return json as T;
 }
+
+// ---------- health ----------
+export const apiHealth = () => request<{ ok: boolean; storage: string; time: string }>("/api/health");
+export const apiHealthSms = () => request<{ ok: boolean; service: string }>("/api/health/sms");
 
 // ---------- auth ----------
 export interface AuthUser { id: string; fullName: string; email: string; phone: string }
@@ -141,12 +154,31 @@ export async function apiDeleteAccount() {
   await AsyncStorage.removeItem(WORKSPACE_CACHE_KEY);
   return result;
 }
+export const apiCancelAccountDeletion = () =>
+  request<{ ok: boolean }>("/api/account-deletion/cancel", { method: "POST" });
 
 // ---------- workspace sync ----------
 export interface SyncPayload {
-  profile: any; accounts: any[]; transactions: any[]; dues: any[]; investments: any[];
-  goals: any[]; bills: any[]; categories: any[]; budgets: any[]; duePayments: any[]; billPayments: any[]; billOccurrences: any[]; invTx: any[];
-  storage: string; offline?: boolean; reconciliations?: any[]; exchangeRates?: any[]; importBatches?: any[];
+  profile: any;
+  accounts: any[];
+  transactions: any[];
+  dues: any[];
+  investments: any[];
+  goals: any[];
+  bills: any[];
+  categories: any[];
+  budgets: any[];
+  duePayments: any[];
+  billPayments: any[];
+  billOccurrences: any[];
+  invTx: any[];
+  goalContributions: any[];
+  connectedSources: any[];
+  reconciliations?: any[];
+  exchangeRates?: any[];
+  importBatches?: any[];
+  storage: string;
+  offline?: boolean;
 }
 export async function apiSync() {
   try {
@@ -205,6 +237,10 @@ export function apiGetSmsPreviewJob(jobId: string): Promise<SmsPreviewJob> {
   return request<SmsPreviewJob>(`/api/sms/preview/${encodeURIComponent(jobId)}`);
 }
 
+export function apiRetrySmsPreviewJob(jobId: string): Promise<{ job_id: string; status: string }> {
+  return request<{ job_id: string; status: string }>(`/api/sms/preview/${encodeURIComponent(jobId)}/retry`, { method: "POST" });
+}
+
 export function apiGetLatestSmsPreview(): Promise<LatestSmsPreviewJob> {
   return request<LatestSmsPreviewJob>("/api/sms/preview/latest");
 }
@@ -236,7 +272,6 @@ export async function apiWaitForSmsPreview(
     } catch (error: any) {
       const statusCode = error?.status;
       if ([400, 401, 403, 404].includes(statusCode)) throw error;
-      // Render cold starts and temporary proxy errors should not discard a live job.
       pollDelay = Math.min(15000, Math.max(error?.retryAfterSeconds ? error.retryAfterSeconds * 1000 : 0, Math.max(1500, pollDelay) * 2));
       onProgress?.(0, total);
       continue;
@@ -253,10 +288,49 @@ export async function apiWaitForSmsPreview(
 }
 export const apiCommitSms = (transactions: SmsCandidate[]) =>
   request<SmsImportSummary>("/api/sms/commit", { method: "POST", body: { transactions } });
-export interface CsvTransaction { fingerprint: string; row_number?: number; account_id: string; to_account_id?: string; amount: number; currency: string; to_amount?: number; to_currency?: string; exchange_rate?: number; type: "income" | "expense" | "transfer"; category: string; description: string; note?: string; date: string }
-export interface CsvImportSummary { imported: number; duplicates: number; errors: Array<{ row: number; error: string }>; historyWarning?: string }
-export const apiImportTransactions = (transactions: CsvTransaction[]) =>
-  request<CsvImportSummary>("/api/transactions/import", { method: "POST", body: { transactions } });
+
+export interface CsvTransaction {
+  fingerprint: string;
+  row_number?: number;
+  account_id: string;
+  to_account_id?: string;
+  amount: number;
+  currency: string;
+  to_amount?: number;
+  to_currency?: string;
+  exchange_rate?: number;
+  type: "income" | "expense" | "transfer";
+  category: string;
+  description: string;
+  note?: string;
+  date: string;
+}
+export interface CsvImportSummary {
+  imported: number;
+  duplicates: number;
+  errors: Array<{ row: number; error: string }>;
+  historyWarning?: string;
+}
+export async function apiImportTransactions(transactions: CsvTransaction[], fileName?: string): Promise<CsvImportSummary> {
+  let imported = 0;
+  let duplicates = 0;
+  const errors: Array<{ row: number; error: string }> = [];
+  let historyWarning: string | undefined;
+
+  // Backend accepts up to 500 transactions per request
+  for (let i = 0; i < transactions.length; i += 500) {
+    const chunk = transactions.slice(i, i + 500);
+    const res = await request<CsvImportSummary>("/api/transactions/import", {
+      method: "POST",
+      body: { transactions: chunk, ...(fileName ? { file_name: fileName } : {}) },
+    });
+    imported += Number(res.imported || 0);
+    duplicates += Number(res.duplicates || 0);
+    if (Array.isArray(res.errors)) errors.push(...res.errors);
+    if (res.historyWarning) historyWarning = res.historyWarning;
+  }
+  return { imported, duplicates, errors, historyWarning };
+}
 
 // ---------- generic entity helpers ----------
 export const apiCreate = (entity: string, body: any) => request(`/api/${entity}`, { method: "POST", body });
@@ -275,10 +349,15 @@ export const apiReconcileAccount = (id: string, actual_balance: number, note: st
 export const apiUpdateProfile = (patch: { fullName?: string; currency?: string; monthlyIncome?: number; monthlyIncomeCurrency?: string; theme?: "dark" | "light" }) =>
   request("/api/profile", { method: "PUT", body: patch });
 
-export const apiSourceCatalogue = () => request<any>("/api/sources/catalogue");
-export const apiConnectSource = (kind: string, provider: string) => request<any>("/api/sources/connect", { method: "POST", body: { kind, provider } });
+export const apiSourceCatalogue = () => request<SourceCatalogue>("/api/sources/catalogue");
+export const apiConnectSource = (kind: "broker" | "card", provider: string, label?: string, apiKey?: string) =>
+  request<{ ok: boolean; row: any; importResult: any }>("/api/sources/connect", { method: "POST", body: { kind, provider, label, apiKey } });
+export const apiDisconnectSource = (id: string) =>
+  request<{ ok: boolean }>(`/api/sources/${encodeURIComponent(id)}`, { method: "DELETE" });
+
 export const apiSubscriptionPlans = () => request<SubscriptionPlan[]>("/api/subscription/plans");
 export const apiGetSubscription = () => request<SubscriptionRecord>("/api/subscription");
 export const apiSetSubscription = (plan: SubscriptionPlan["id"]) => request<SubscriptionRecord>("/api/subscription", { method: "PUT", body: { plan } });
 
-export const apiContributeGoal = (id: string, amount: number, note = "", currency?: string) => request(`/api/goals/${id}/contribute`, { method: "POST", body: { amount, note, currency } });
+export const apiContributeGoal = (id: string, amount: number, note = "", date?: string) =>
+  request(`/api/goals/${id}/contribute`, { method: "POST", body: { amount, note, ...(date ? { date } : {}) } });

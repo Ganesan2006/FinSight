@@ -1,76 +1,100 @@
 // ============================================================
 // BILL TAB — recurring obligations (strictly separate from Due)
-// Support: Add Bill · Bill Detail · Edit Bill · Mark Paid ·
-// Bill History
+// Support: Add/Edit Bill (with category, currency, reminder_days) ·
+// Bill Detail · Mark Paid (with paid_on date & cross-platform prompt) ·
+// Skip Occurrence · Bill Occurrences & Payment History
 // ============================================================
-import React, { useState } from "react";
-import { Alert, Pressable, Text, View } from "react-native";
+import React, { useEffect, useMemo, useState } from "react";
+import { Pressable, Text, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { CalendarClock, Check, CreditCard, Pencil, Repeat, Trash2 } from "lucide-react-native";
 import { ScreenProps } from "../types";
-import { AmountField, Badge, Chips, EmptyState, Field, Glass, Header, PrimaryButton, Row, Section } from "../../components/glass/primitives";
+import {
+  AmountField, Badge, Chips, DateField, EmptyState, Field, Glass, Header, PrimaryButton, Row, Section,
+} from "../../components/glass/primitives";
 import { Bill } from "../../lib/engine";
+import { TYPOGRAPHY } from "../../theme/glass";
 
 const FREQUENCIES = ["Weekly", "Monthly", "Quarterly", "Yearly"];
+const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "SGD"];
 
-function confirmBillPayment(E: ScreenProps["E"], bill: Bill, amount: number) {
-  Alert.alert(
+function promptBillPayment(E: ScreenProps["E"], bill: Bill, amount: number, paidOn: string, idempotencyKey: string) {
+  E.openConfirm(
     "Record bill payment",
-    `Record ${bill.currency} ${amount} for ${bill.name}. Add this payment to spending and budgets as an expense?`,
+    `Record ${bill.currency} ${amount} for ${bill.name} on ${paidOn}. Add this payment to spending and budgets as an expense?`,
     [
-      { text: "Cancel", style: "cancel" },
-      { text: "Payment only", onPress: () => E.markBillPaid(bill, amount, false) },
-      ...(bill.accountId ? [{ text: "Also add expense", onPress: () => E.markBillPaid(bill, amount, true) }] : []),
+      ...(bill.accountId ? [{
+        label: "Also add expense",
+        tone: "primary" as const,
+        onPress: () => E.markBillPaid(bill, amount, true, paidOn, idempotencyKey),
+      }] : []),
+      {
+        label: "Payment only",
+        tone: bill.accountId ? ("neutral" as const) : ("primary" as const),
+        onPress: () => E.markBillPaid(bill, amount, false, paidOn, idempotencyKey),
+      },
+      { label: "Cancel", tone: "neutral" as const, onPress: () => {} },
     ],
   );
 }
 
-export function billStatus(b: Bill, isoToday: string): { label: string; color: "mint" | "gold" | "coral" | "blue" | "violet" } {
-  if (b.status.toLowerCase() === "paid") return { label: "Paid", color: "mint" };
+export function billStatus(b: Bill, isoToday: string): { label: string; tone: "primary" | "error" | "warning" | "neutral" } {
+  if (b.status.toLowerCase() === "paid") return { label: "Paid", tone: "primary" };
   const d = new Date(b.date).getTime(), t = new Date(isoToday).getTime();
-  if (d < t) return { label: "Overdue", color: "coral" };
-  if (d === t) return { label: "Due today", color: "gold" };
-  if (d <= t + 3 * 86400000) return { label: "Due soon", color: "violet" };
-  return { label: "Upcoming", color: "blue" };
+  if (d < t) return { label: "Overdue", tone: "error" };
+  if (d === t) return { label: "Due today", tone: "warning" };
+  if (d <= t + 3 * 86400000) return { label: "Due soon", tone: "warning" };
+  return { label: "Upcoming", tone: "neutral" };
 }
 
 export function BillTab({ E, ctx }: ScreenProps) {
   const sorted = [...E.bills].sort((a, b) => a.date.localeCompare(b.date));
   return (
     <>
-      <Header ctx={ctx} title="Bills, handled" sub="Stay ahead of what's coming." />
+      <Header ctx={ctx} title="Bills, handled" sub="Stay ahead of recurring obligations." />
       <View style={ctx.s.bentoRow}>
         <View style={ctx.s.bentoCol}>
           <LinearGradient colors={ctx.T.billGrad} style={ctx.s.billHero}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>{`Due this week · ${E.currency}`}</Text>
               <Text adjustsFontSizeToFit numberOfLines={1} style={ctx.s.big}>{ctx.money(E.dueThisWeek)}</Text>
-              <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>{E.overdueBills.length ? `${E.overdueBills.length} overdue · ` : ""}${sorted.filter((b) => b.status.toLowerCase() !== "paid").length} scheduled payments</Text>
-              {E.dueThisWeekByCurrency.filter((item) => item.currency !== E.currency).map((item) => <Text key={item.currency} style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 3 }]}>{item.currency}: {ctx.money(item.amount, item.currency)} · {item.count} due</Text>)}
+              <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>
+                {E.overdueBills.length ? `${E.overdueBills.length} overdue · ` : ""}{sorted.filter((b) => b.status.toLowerCase() !== "paid").length} scheduled obligations
+              </Text>
+              {E.dueThisWeekByCurrency.filter((item) => item.currency !== E.currency).map((item) => (
+                <Text key={item.currency} style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 3 }]}>{item.currency}: {ctx.money(item.amount, item.currency)} · {item.count} due</Text>
+              ))}
             </View>
-            <CreditCard size={28} color={ctx.T.whiteInk} />
+            <CreditCard size={28} color={ctx.T.heroText} />
           </LinearGradient>
-          <Text style={ctx.s.help}>⚠ Bill ≠ Due. Bills repeat automatically on a schedule (rent, Netflix, insurance). One-off money between people belongs in the Due tab.</Text>
+          <Text style={ctx.s.help}>Bill ≠ Due. Bills repeat automatically on a schedule (rent, utilities, subscriptions). One-off lending belongs in Due.</Text>
         </View>
         <View style={ctx.s.bentoCol}>
           <Section ctx={ctx} title="Upcoming payments" right="Add bill" onPress={() => E.setSubpage("Add bill")} />
           <Glass ctx={ctx} style={ctx.s.card}>
             {sorted.length ? sorted.map((b) => {
               const st = billStatus(b, ctx.iso());
+              const remaining = E.remainingBillAmount(b);
               return (
                 <View key={b.id} style={ctx.s.row}>
-                  <View style={ctx.s.rowIcon}><CreditCard size={15} color={ctx.T.link} /></View>
+                  <View style={ctx.s.rowIcon}><CreditCard size={16} color={ctx.T.onPrimaryContainer} /></View>
                   <Pressable style={{ flex: 1, minWidth: 0 }} onPress={() => { E.setSelected(b); E.setSubpage("Bill detail"); }}>
                     <Text style={ctx.s.title}>{b.name}</Text>
-                    <Text style={ctx.s.meta}>{b.frequency.charAt(0).toUpperCase() + b.frequency.slice(1)} · {ctx.fmtDate(b.date)}</Text>
+                    <Text style={ctx.s.meta}>{b.category} · {cap(b.frequency)} · {ctx.fmtDate(b.date)}</Text>
                   </Pressable>
                   <View style={{ alignItems: "flex-end", gap: 6, flexShrink: 0 }}>
-                    <Text style={ctx.s.value}>{ctx.money(b.amount, b.currency)}</Text>
-                    {st.label === "Paid"
-                      ? <Badge ctx={ctx} label="Paid" solid />
-                      : <Pressable style={ctx.s.pay} onPress={() => confirmBillPayment(E, b, b.amount)}>
-                          <Check size={12} color={ctx.T.whiteInk} /><Text style={{ color: ctx.T.whiteInk, fontSize: 10, fontWeight: "700" }}>Mark paid</Text>
-                        </Pressable>}
+                    <Text style={ctx.s.value}>{ctx.money(remaining > 0 ? remaining : b.amount, b.currency)}</Text>
+                    {st.label === "Paid" || remaining <= 0 ? (
+                      <Badge ctx={ctx} label="Paid" tone="primary" />
+                    ) : (
+                      <Pressable
+                        style={ctx.s.pay}
+                        onPress={() => promptBillPayment(E, b, remaining, ctx.iso(), `${b.id}:${b.date}:${remaining}`)}
+                      >
+                        <Check size={12} color={ctx.T.onPrimary} />
+                        <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onPrimary }}>Mark paid</Text>
+                      </Pressable>
+                    )}
                   </View>
                 </View>
               );
@@ -82,98 +106,193 @@ export function BillTab({ E, ctx }: ScreenProps) {
   );
 }
 
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 // ---------------- Add / Edit Bill ----------------
 export function AddBillScreen({ E, ctx }: ScreenProps) {
   const editing: Bill | null = E.subpage === "Edit bill" ? E.selected : null;
   const [name, setName] = useState(editing?.name || "");
   const [amount, setAmount] = useState(editing ? String(editing.amount) : "");
-  const [frequency, setFrequency] = useState(editing?.frequency || "Monthly");
+  const [frequency, setFrequency] = useState(editing?.frequency ? cap(editing.frequency) : "Monthly");
   const [date, setDate] = useState(editing?.date || ctx.iso(7));
   const [accountId, setAccountId] = useState(editing?.accountId || E.accounts[0]?.id || "");
+  const [category, setCategory] = useState(editing?.category || "Bills & Utilities");
+  const [currency, setCurrency] = useState(editing?.currency || E.accounts.find((a) => a.id === (editing?.accountId || E.accounts[0]?.id))?.currency || E.currency);
+  const [reminderDays, setReminderDays] = useState(String(editing?.reminderDays ?? 3));
+
+  const linkedAccount = E.accounts.find((a) => a.id === accountId);
+  useEffect(() => {
+    if (linkedAccount) setCurrency(linkedAccount.currency);
+  }, [linkedAccount?.id, linkedAccount?.currency]);
+
+  const billCategories = useMemo(() => {
+    const dbCats = E.categories.filter((c) => c.type === "expense").map((c) => c.name);
+    return [...new Set([...dbCats, "Bills & Utilities", "Rent", "Insurance", "Entertainment", "Other"])].slice(0, 10);
+  }, [E.categories]);
+
+  const currencyOptions = [...new Set([...CURRENCIES, E.currency])];
+  const accountLabel = (a: (typeof E.accounts)[number]) => `${a.name} · ${a.currency} · ${a.id.slice(0, 6)}`;
+
   const save = () => {
-    const payload = { name: name.trim(), amount: Number(amount), frequency, date, accountId };
+    const payload = {
+      name: name.trim(),
+      amount: Number(amount),
+      frequency,
+      date,
+      accountId: accountId || undefined,
+      category,
+      currency: linkedAccount ? linkedAccount.currency : currency,
+      reminderDays: Math.max(0, Number(reminderDays) || 0),
+    };
     if (editing) E.editBill(editing.id, payload);
-    else E.quickAdd({ kind: "Bill", name, amount: Number(amount), extra: frequency, date, accountId });
+    else E.quickAdd({ kind: "Bill", name: payload.name, amount: payload.amount, extra: frequency, date, accountId: payload.accountId, category, currency: payload.currency, reminderDays: payload.reminderDays });
   };
+
   return (
     <>
-      <Header ctx={ctx} title={editing ? "Edit bill" : "Add bill"} sub="A payment that repeats on a schedule." />
+      <Header ctx={ctx} title={editing ? "Edit bill" : "Add bill"} sub="A recurring payment with schedule and reminder." />
       <Glass ctx={ctx}>
-        <Field ctx={ctx} label="Bill name" value={name} onChangeText={setName} placeholder="e.g. Home rent, Netflix" />
-        <AmountField ctx={ctx} symbol={E.accounts.find((a) => a.id === accountId)?.currency || E.currency} value={amount} onChangeText={setAmount} />
-        <Text style={[ctx.s.meta, { marginBottom: 5 }]}>Frequency</Text>
+        <Field ctx={ctx} label="Bill name" value={name} onChangeText={setName} placeholder="e.g. Apartment Rent, Fiber Internet" />
+        <AmountField ctx={ctx} symbol={linkedAccount ? linkedAccount.currency : currency} value={amount} onChangeText={setAmount} />
+        <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Category</Text>
+        <Chips ctx={ctx} options={billCategories} value={category} onChange={setCategory} />
+        <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Frequency</Text>
         <Chips ctx={ctx} options={FREQUENCIES} value={frequency} onChange={setFrequency} />
-        <Field ctx={ctx} label="Next due date (YYYY-MM-DD)" value={date} onChangeText={setDate} />
+        <DateField ctx={ctx} label="Next due date" value={date} onChangeText={setDate} />
+        <Field ctx={ctx} label="Reminder days before due" value={reminderDays} onChangeText={setReminderDays} keyboardType="number-pad" placeholder="3" />
         {!!E.accounts.length && (
           <>
-            <Text style={[ctx.s.meta, { marginBottom: 5 }]}>Payment account</Text>
-            <Chips ctx={ctx} options={E.accounts.map((a) => a.name)} value={E.accounts.find((a) => a.id === accountId)?.name || ""} onChange={(n) => setAccountId(E.accounts.find((a) => a.name === n)?.id || "")} />
+            <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Payment account (optional)</Text>
+            <Chips
+              ctx={ctx}
+              options={["No linked account", ...E.accounts.map(accountLabel)]}
+              value={linkedAccount ? accountLabel(linkedAccount) : "No linked account"}
+              onChange={(lbl) => setAccountId(lbl === "No linked account" ? "" : E.accounts.find((a) => accountLabel(a) === lbl)?.id || "")}
+            />
           </>
         )}
-        <PrimaryButton ctx={ctx} label={editing ? "Save changes" : "Create bill"} disabled={!name.trim() || !Number(amount)} onPress={save} />
+        {!linkedAccount && (
+          <>
+            <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Currency</Text>
+            <Chips ctx={ctx} options={currencyOptions} value={currency} onChange={setCurrency} />
+          </>
+        )}
+        <PrimaryButton ctx={ctx} label={editing ? "Save changes" : "Create bill"} disabled={!name.trim() || !(Number(amount) > 0)} onPress={save} />
         {editing && <Pressable onPress={() => E.setSubpage("Bill detail")}><Text style={ctx.s.authLink}>Cancel</Text></Pressable>}
       </Glass>
     </>
   );
 }
 
-// ---------------- Bill Detail + Mark Paid + Payment History ----------------
+// ---------------- Bill Detail + Mark Paid + Occurrences + History ----------------
 export function BillDetailScreen({ E, ctx }: ScreenProps) {
-  const b: Bill = E.selected;
-  const [paymentAmount, setPaymentAmount] = useState(b ? String(b.amount) : "");
+  const b = E.bills.find((item) => item.id === E.selected?.id) || (E.selected as Bill | null);
+  const remaining = b ? E.remainingBillAmount(b) : 0;
+  const [paymentAmount, setPaymentAmount] = useState(b ? String(remaining || b.amount) : "");
+  const [paidOn, setPaidOn] = useState(ctx.iso());
+  const [attemptKey] = useState(() => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+
+  useEffect(() => {
+    if (!b) return;
+    setPaymentAmount(String(E.remainingBillAmount(b) || b.amount));
+  }, [b?.id, b?.date]);
+
   if (!b) return null;
   const st = billStatus(b, ctx.iso());
   const history = E.billPayments[b.id] || [];
+  const occurrences = E.billOccurrences.filter((o) => o.bill_id === b.id).sort((a, b2) => b2.due_date.localeCompare(a.due_date));
   const acc = E.accounts.find((a) => a.id === b.accountId);
+
   return (
     <>
-      <Header ctx={ctx} title={b.name} sub={`${b.frequency.charAt(0).toUpperCase() + b.frequency.slice(1)} recurring payment`} />
-      <Glass ctx={ctx}>
+      <Header ctx={ctx} title={b.name} sub={`${cap(b.frequency)} · ${b.category}`} />
+      <Glass ctx={ctx} style={{ backgroundColor: ctx.T.primary, borderColor: ctx.T.primary }} contentStyle={{ backgroundColor: "transparent" }}>
         <View style={ctx.s.herotop}>
-          <Text style={[ctx.s.statBig, { marginTop: 0 }]}>{ctx.money(b.amount, b.currency)}</Text>
-          <Badge ctx={ctx} label={st.label} color={ctx.T[st.color]} />
+          <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>{cap(b.frequency)} · {b.category}</Text>
+          <Badge ctx={ctx} label={st.label} tone={st.tone} />
         </View>
-        <View style={{ marginTop: 12 }}>
-          <Row ctx={ctx} title="Next payment" sub="Scheduled date" amount={ctx.fmtDate(b.date)} icon={CalendarClock} />
-          <Row ctx={ctx} title="Frequency" sub="Repeat pattern" amount={b.frequency.charAt(0).toUpperCase() + b.frequency.slice(1)} icon={Repeat} />
-          <Row ctx={ctx} title="Pays from" sub="Payment source" amount={acc ? acc.name : "Main account"} icon={CreditCard} />
-        </View>
-        <View style={{ flexDirection: "row", gap: 8, marginTop: 14 }}>
-          {st.label !== "Paid" && (
-              <Pressable style={[ctx.s.save, { flex: 1, justifyContent: "center", gap: 5, flexDirection: "row", marginTop: 0 }]} onPress={() => confirmBillPayment(E, b, Number(paymentAmount))}>
-              <Check size={14} color={ctx.T.primaryBtnText} /><Text style={ctx.s.saveText}>Record payment</Text>
+        <Text style={[ctx.s.big, { color: ctx.T.heroText }]}>{ctx.money(remaining > 0 ? remaining : b.amount, b.currency)}</Text>
+        <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>
+          {remaining < b.amount && remaining > 0 ? `Partial paid · full cycle ${ctx.money(b.amount, b.currency)}` : `Due ${ctx.fmtDate(b.date)}`}
+        </Text>
+      </Glass>
+
+      <Glass ctx={ctx} style={{ marginTop: 14 }}>
+        <Row ctx={ctx} title="Next payment" sub="Scheduled date" amount={ctx.fmtDate(b.date)} icon={CalendarClock} />
+        <Row ctx={ctx} title="Frequency" sub="Repeat pattern" amount={cap(b.frequency)} icon={Repeat} />
+        <Row ctx={ctx} title="Pays from" sub={`Reminder ${b.reminderDays ?? 3}d before due`} amount={acc ? acc.name : "Unlinked"} icon={CreditCard} />
+
+        {st.label !== "Paid" && remaining > 0 && (
+          <View style={{ marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: ctx.T.divider }}>
+            <Text style={[ctx.s.title, { marginBottom: 8 }]}>Record payment (full or partial)</Text>
+            <AmountField ctx={ctx} symbol={b.currency} value={paymentAmount} onChangeText={setPaymentAmount} />
+            <DateField ctx={ctx} label="Payment date" value={paidOn} onChangeText={setPaidOn} />
+            <PrimaryButton
+              ctx={ctx}
+              label="Record payment"
+              disabled={!(Number(paymentAmount) > 0) || Number(paymentAmount) > remaining}
+              onPress={() => promptBillPayment(E, b, Number(paymentAmount), paidOn, `${b.id}:${b.date}:${attemptKey}`)}
+            />
+          </View>
+        )}
+
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
+          <Pressable style={[ctx.s.ghostBtn, { flex: 1, marginTop: 0 }]} onPress={() => E.setSubpage("Edit bill")}>
+            <Pencil size={14} color={ctx.T.onSurface} /><Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onSurface }}>Edit bill</Text>
+          </Pressable>
+          {st.label !== "Paid" && remaining === b.amount && (
+            <Pressable
+              accessibilityRole="button"
+              style={[ctx.s.ghostBtn, { flex: 1, marginTop: 0 }]}
+              onPress={() => E.openConfirm(
+                "Skip this bill occurrence?",
+                `Mark ${ctx.fmtDate(b.date)} as skipped and advance to the next cycle? No balance or spending changes.`,
+                [
+                  { label: "Skip occurrence", tone: "primary", onPress: () => E.skipBillOccurrence(b) },
+                  { label: "Cancel", tone: "neutral", onPress: () => {} },
+                ],
+              )}
+            >
+              <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.link }}>Skip cycle</Text>
             </Pressable>
           )}
-          <Pressable style={[ctx.s.ghostBtn, { flex: 1, marginTop: 0 }]} onPress={() => E.setSubpage("Edit bill")}>
-            <Pencil size={13} color={ctx.T.text} /><Text style={{ color: ctx.T.text, fontSize: 11, fontWeight: "700" }}>Edit bill</Text>
-          </Pressable>
         </View>
-        {st.label !== "Paid" && <View style={{ marginTop: 12 }}>
-          <AmountField ctx={ctx} symbol={b.currency} value={paymentAmount} onChangeText={setPaymentAmount} />
-          <Text style={ctx.s.meta}>Enter a full or partial payment. Each payment asks whether to add an expense.</Text>
-          <Pressable accessibilityRole="button" style={[ctx.s.ghostBtn, { marginTop: 10, alignSelf: "flex-start" }]} onPress={() => Alert.alert(
-            "Skip this bill occurrence?",
-            `This will mark ${ctx.fmtDate(b.date)} as skipped and move the recurring bill to its next date. No account balance or spending record will change.`,
-            [{ text: "Keep it", style: "cancel" }, { text: "Skip occurrence", onPress: () => E.skipBillOccurrence(b) }],
-          )}>
-            <Text style={{ color: ctx.T.link, fontSize: 11, fontWeight: "700" }}>Skip this occurrence</Text>
-          </Pressable>
-        </View>}
-        <Pressable style={ctx.s.deleteButton} onPress={() => E.deleteBill(b.id)}>
-          <View style={{ flexDirection: "row", gap: 5, alignItems: "center" }}>
-            <Trash2 size={13} color={ctx.T.text} /><Text style={{ color: ctx.T.text, fontSize: 11, fontWeight: "700" }}>Delete bill</Text>
-          </View>
+
+        <Pressable
+          style={[ctx.s.deleteButton, { flexDirection: "row", gap: 6 }]}
+          onPress={() => E.openConfirm("Delete bill?", `Delete recurring bill "${b.name}"?`, [
+            { label: "Delete bill", tone: "danger", onPress: () => E.deleteBill(b.id) },
+            { label: "Cancel", tone: "neutral", onPress: () => {} },
+          ])}
+        >
+          <Trash2 size={14} color={ctx.T.onErrorContainer} /><Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onErrorContainer }}>Delete bill</Text>
         </Pressable>
       </Glass>
+
+      {!!occurrences.length && (
+        <>
+          <Section ctx={ctx} title="Billing cycles" right={`${occurrences.length}`} />
+          <Glass ctx={ctx} style={ctx.s.card}>
+            {occurrences.slice(0, 6).map((occ) => (
+              <Row
+                key={occ.id}
+                ctx={ctx}
+                title={ctx.fmtDate(occ.due_date)}
+                sub={cap(occ.status)}
+                amount={ctx.money(occ.amount, occ.currency || b.currency)}
+                right={<Badge ctx={ctx} label={cap(occ.status)} tone={occ.status === "paid" ? "primary" : occ.status === "skipped" ? "neutral" : "warning"} />}
+              />
+            ))}
+          </Glass>
+        </>
+      )}
 
       <Section ctx={ctx} title="Payment history" right={`${history.length} payments`} />
       <Glass ctx={ctx} style={ctx.s.card}>
         {history.length ? history.map((p) => (
-          <Row key={p.id} ctx={ctx} title={b.name} sub={"Paid on " + ctx.fmtDate(p.date)} amount={"−" + ctx.money(p.amount, b.currency)} color={ctx.T.link} icon={Check} />
+          <Row key={p.id} ctx={ctx} title={b.name} sub={`Paid on ${ctx.fmtDate(p.date)}${p.transactionId ? " · expense logged" : " · payment only"}`} amount={"−" + ctx.money(p.amount, b.currency)} color={ctx.T.link} icon={Check} />
         )) : <EmptyState ctx={ctx} text="No payments recorded for this bill yet." />}
       </Glass>
-
-
     </>
   );
 }

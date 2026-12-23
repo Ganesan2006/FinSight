@@ -1,9 +1,9 @@
-// iPhone Liquid Glass UI Primitives — strict 60/30/10 White, Emerald, Obsidian.
-import React from "react";
+// Finsight Liquid Glass UI Primitives — strict 60/30/10 White, Emerald, Obsidian.
+import React, { useState } from "react";
 import { Modal, Platform, Pressable, ScrollView, StyleProp, Text, TextInput, View, ViewStyle } from "react-native";
 import { BlurView } from "expo-blur";
-import { ChevronRight, X } from "lucide-react-native";
-import { EMERALD, GlassStyles, GlassTheme, LayoutInfo, PURE_WHITE } from "../../theme/glass";
+import { ChevronDown, ChevronRight, X } from "lucide-react-native";
+import { EMERALD, FONT_FAMILY, GlassStyles, GlassTheme, LayoutInfo, PURE_WHITE, RADII, TYPOGRAPHY } from "../../theme/glass";
 
 export interface Ctx {
   s: GlassStyles;
@@ -19,14 +19,37 @@ const webGlassBackdrop: any =
     ? { backdropFilter: "blur(24px) saturate(160%)", WebkitBackdropFilter: "blur(24px) saturate(160%)" }
     : {};
 
-export function Glass({ ctx, children, style, contentStyle }: { ctx: Ctx; children: React.ReactNode; style?: StyleProp<ViewStyle>; contentStyle?: StyleProp<ViewStyle> }) {
+export function Glass({
+  ctx,
+  children,
+  style,
+  contentStyle,
+  tone = "default",
+}: {
+  ctx: Ctx;
+  children: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+  contentStyle?: StyleProp<ViewStyle>;
+  tone?: "default" | "low" | "primaryContainer" | "errorContainer";
+}) {
   const androidSolid = Platform.OS === "android";
+  const toneWrap: ViewStyle | undefined =
+    tone === "primaryContainer"
+      ? { backgroundColor: ctx.T.primaryContainer, borderColor: ctx.T.primary }
+      : tone === "errorContainer"
+      ? { backgroundColor: ctx.T.errorContainer, borderColor: ctx.T.error }
+      : tone === "low"
+      ? { backgroundColor: ctx.T.surfaceContainerLow }
+      : undefined;
+  const toneInner: ViewStyle | undefined =
+    tone === "primaryContainer" || tone === "errorContainer" ? { backgroundColor: "transparent" } : undefined;
+
   return (
-    <View style={[ctx.s.glassWrap, webGlassBackdrop, style]}>
-      {androidSolid ? (
-        <View style={[ctx.s.glass, contentStyle]}>{children}</View>
+    <View style={[ctx.s.glassWrap, webGlassBackdrop, toneWrap, style]}>
+      {androidSolid || tone === "primaryContainer" || tone === "errorContainer" ? (
+        <View style={[ctx.s.glass, toneInner, contentStyle]}>{children}</View>
       ) : (
-        <BlurView intensity={ctx.T.cardBlurIntensity} tint={ctx.T.name as any} style={[ctx.s.glass, contentStyle]}>
+        <BlurView intensity={ctx.T.cardBlurIntensity} tint={ctx.T.name as any} style={[ctx.s.glass, toneInner, contentStyle]}>
           {children}
         </BlurView>
       )}
@@ -37,7 +60,7 @@ export function Glass({ ctx, children, style, contentStyle }: { ctx: Ctx; childr
 export function Header({ ctx, title, sub }: { ctx: Ctx; title: string; sub?: string }) {
   return (
     <View style={ctx.s.header}>
-      <Text style={ctx.s.eyebrow}>FINANCE COPILOT</Text>
+      <Text style={ctx.s.eyebrow}>FINSIGHT GLASS</Text>
       <Text style={ctx.s.h1}>{title}</Text>
       {!!sub && <Text style={ctx.s.sub}>{sub}</Text>}
     </View>
@@ -61,7 +84,7 @@ export function Bar({ ctx, value, color }: { ctx: Ctx; value: number; color?: st
   const pct = Math.min(100, Math.max(0, value));
   return (
     <View style={ctx.s.bar}>
-      <View style={{ width: `${pct}%` as any, height: "100%", backgroundColor: color || EMERALD, borderRadius: 999 }} />
+      <View style={{ width: `${pct}%` as any, height: "100%", backgroundColor: color || ctx.T.primary, borderRadius: 999 }} />
     </View>
   );
 }
@@ -71,23 +94,45 @@ export function Badge({
   label,
   color,
   solid,
+  tone,
 }: {
   ctx: Ctx;
   label: string;
   color?: string;
   solid?: boolean;
+  tone?: "primary" | "success" | "warning" | "error" | "neutral";
 }) {
-  const isEmerald = solid || !color || color === EMERALD;
-  if (isEmerald) {
+  if (tone === "error") {
     return (
-      <View style={[ctx.s.badge, { borderColor: EMERALD, backgroundColor: EMERALD }]}>
-        <Text style={{ color: PURE_WHITE, fontSize: 10, fontWeight: "700" }}>{label}</Text>
+      <View style={[ctx.s.badge, { borderColor: ctx.T.error, backgroundColor: ctx.T.errorContainer }]}>
+        <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onErrorContainer }}>{label}</Text>
+      </View>
+    );
+  }
+  if (tone === "warning") {
+    return (
+      <View style={[ctx.s.badge, { borderColor: ctx.T.warning, backgroundColor: ctx.T.warning }]}>
+        <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onWarning }}>{label}</Text>
+      </View>
+    );
+  }
+  if (tone === "neutral") {
+    return (
+      <View style={[ctx.s.badge, { borderColor: ctx.T.outlineVariant, backgroundColor: ctx.T.surfaceContainer }]}>
+        <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onSurface }}>{label}</Text>
+      </View>
+    );
+  }
+  if (tone === "primary" || tone === "success" || solid || !color || color === EMERALD || color === ctx.T.primary) {
+    return (
+      <View style={[ctx.s.badge, { borderColor: ctx.T.primary, backgroundColor: solid ? ctx.T.primary : ctx.T.primaryContainer }]}>
+        <Text style={{ ...TYPOGRAPHY.labelSm, color: solid ? ctx.T.onPrimary : ctx.T.onPrimaryContainer }}>{label}</Text>
       </View>
     );
   }
   return (
-    <View style={[ctx.s.badge, { borderColor: color, backgroundColor: ctx.T.name === "dark" ? "rgba(255,255,255,0.10)" : "rgba(3,1,4,0.06)" }]}>
-      <Text style={{ color, fontSize: 10, fontWeight: "700" }}>{label}</Text>
+    <View style={[ctx.s.badge, { borderColor: ctx.T.outlineVariant, backgroundColor: ctx.T.surfaceContainerLow }]}>
+      <Text style={{ ...TYPOGRAPHY.labelSm, color }}>{label}</Text>
     </View>
   );
 }
@@ -111,21 +156,16 @@ export function Row({
   onPress?: () => void;
   right?: React.ReactNode;
 }) {
-  const iconColor = ctx.T.name === "dark" ? PURE_WHITE : EMERALD;
-  const amountColor =
-    color && color !== EMERALD && color !== ctx.T.text
-      ? color
-      : color === EMERALD && ctx.T.name === "dark"
-      ? PURE_WHITE
-      : color || ctx.T.text;
+  const iconColor = ctx.T.onPrimaryContainer;
+  const amountColor = color || ctx.T.onSurface;
 
   const body = (
     <>
       <View style={ctx.s.rowIcon}>
         {Icon ? (
-          <Icon size={16} color={iconColor} />
+          <Icon size={17} color={iconColor} />
         ) : (
-          <Text style={{ color: iconColor, fontWeight: "700", fontSize: 12 }}>{title.slice(0, 1).toUpperCase()}</Text>
+          <Text style={{ color: iconColor, fontWeight: "700", fontSize: 13 }}>{title.slice(0, 1).toUpperCase()}</Text>
         )}
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -148,6 +188,7 @@ export function Field({
   keyboardType,
   secure,
   multiline,
+  maxLength,
 }: {
   ctx: Ctx;
   label?: string;
@@ -157,37 +198,83 @@ export function Field({
   keyboardType?: any;
   secure?: boolean;
   multiline?: boolean;
+  maxLength?: number;
 }) {
   return (
     <>
-      {!!label && <Text style={[ctx.s.meta, { marginBottom: 5, color: ctx.T.muted, fontWeight: "600" }]}>{label}</Text>}
+      {!!label && <Text style={[ctx.s.meta, { marginBottom: 5, color: ctx.T.onSurface, fontWeight: "600" }]}>{label}</Text>}
       <TextInput
         accessibilityLabel={label || placeholder}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor={ctx.T.faint}
+        placeholderTextColor={ctx.T.outline}
         keyboardType={keyboardType}
         secureTextEntry={secure}
         multiline={multiline}
+        maxLength={maxLength}
         autoCapitalize="none"
-        style={[ctx.s.input, multiline ? { height: 82, paddingTop: 12, textAlignVertical: "top" } : null]}
+        style={[ctx.s.input, multiline ? { height: 88, paddingTop: 12, textAlignVertical: "top" } : null]}
       />
     </>
   );
 }
 
-export function AmountField({ ctx, symbol, value, onChangeText }: { ctx: Ctx; symbol: string; value: string; onChangeText: (v: string) => void }) {
+export function DateField({
+  ctx,
+  label,
+  value,
+  onChangeText,
+  placeholder = "YYYY-MM-DD",
+}: {
+  ctx: Ctx;
+  label?: string;
+  value: string;
+  onChangeText: (v: string) => void;
+  placeholder?: string;
+}) {
+  if (Platform.OS === "web") {
+    const InputTag = "input" as any;
+    return (
+      <View style={{ marginBottom: 10 }}>
+        {!!label && <Text style={[ctx.s.meta, { marginBottom: 5, color: ctx.T.onSurface, fontWeight: "600" }]}>{label}</Text>}
+        <InputTag
+          type="date"
+          aria-label={label || "Date"}
+          value={/^\d{4}-\d{2}-\d{2}$/.test(value) ? value : ""}
+          onChange={(e: any) => onChangeText(String(e?.target?.value || ""))}
+          style={{
+            height: 46,
+            width: "100%",
+            boxSizing: "border-box",
+            borderRadius: RADII.default,
+            paddingLeft: 14,
+            paddingRight: 14,
+            color: ctx.T.onSurface,
+            backgroundColor: ctx.T.surfaceContainerLow,
+            border: `1px solid ${ctx.T.outlineVariant}`,
+            fontFamily: FONT_FAMILY.mono,
+            fontSize: 14,
+            fontWeight: 500,
+          }}
+        />
+      </View>
+    );
+  }
+  return <Field ctx={ctx} label={label} value={value} onChangeText={onChangeText} placeholder={placeholder} />;
+}
+
+export function AmountField({ ctx, symbol, value, onChangeText, placeholder = "0" }: { ctx: Ctx; symbol: string; value: string; onChangeText: (v: string) => void; placeholder?: string }) {
   return (
     <View style={ctx.s.amountBox}>
-      <Text style={{ color: ctx.T.name === "dark" ? PURE_WHITE : EMERALD, fontSize: 16, fontWeight: "700" }}>{symbol}</Text>
+      <Text style={{ ...TYPOGRAPHY.monoMd, color: ctx.T.link, fontWeight: "700" }}>{symbol}</Text>
       <TextInput
         accessibilityLabel={`Amount in ${symbol}`}
         value={value}
         onChangeText={onChangeText}
-        placeholder="0"
+        placeholder={placeholder}
         keyboardType="decimal-pad"
-        placeholderTextColor={ctx.T.faint}
+        placeholderTextColor={ctx.T.outline}
         style={ctx.s.amountInput}
       />
     </View>
@@ -207,7 +294,7 @@ export function Chips({ ctx, options, value, onChange }: { ctx: Ctx; options: st
             onPress={() => onChange(o)}
             style={[ctx.s.kindTile, active && ctx.s.kindActive]}
           >
-            <Text style={{ color: active ? PURE_WHITE : ctx.T.text, fontSize: 11, fontWeight: active ? "700" : "600" }}>{o}</Text>
+            <Text style={{ ...TYPOGRAPHY.labelSm, color: active ? PURE_WHITE : ctx.T.onSurface }}>{o}</Text>
           </Pressable>
         );
       })}
@@ -238,15 +325,15 @@ export function PrimaryButton({
       style={[
         ctx.s.save,
         danger && {
-          backgroundColor: ctx.T.name === "dark" ? "rgba(255,255,255,0.08)" : "rgba(3,1,4,0.06)",
+          backgroundColor: ctx.T.errorContainer,
           borderWidth: 1,
-          borderColor: ctx.T.text,
+          borderColor: ctx.T.error,
           justifyContent: "center",
         },
         (disabled || loading) && { opacity: 0.52 },
       ]}
     >
-      <Text style={[ctx.s.saveText, danger && { color: ctx.T.text }]}>{loading ? "Please wait…" : label}</Text>
+      <Text style={[ctx.s.saveText, danger && { color: ctx.T.onErrorContainer }]}>{loading ? "Please wait…" : label}</Text>
       {!danger && <ChevronRight size={17} color={PURE_WHITE} />}
     </Pressable>
   );
@@ -256,8 +343,36 @@ export function GhostButton({ ctx, label, icon: Icon, onPress }: { ctx: Ctx; lab
   return (
     <Pressable accessibilityRole="button" style={ctx.s.ghostBtn} onPress={onPress}>
       {!!Icon && <Icon size={15} color={ctx.T.link} />}
-      <Text style={{ color: ctx.T.link, fontSize: 12, fontWeight: "700" }}>{label}</Text>
+      <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onSurface }}>{label}</Text>
     </Pressable>
+  );
+}
+
+export function Accordion({
+  ctx,
+  title,
+  children,
+  defaultOpen = false,
+}: {
+  ctx: Ctx;
+  title: string;
+  children: React.ReactNode;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <Glass ctx={ctx} style={{ marginBottom: 10 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen((v) => !v)}
+        style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}
+      >
+        <Text style={[ctx.s.title, { flex: 1 }]}>{title}</Text>
+        <ChevronDown size={16} color={ctx.T.onSurfaceVariant} style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }} />
+      </Pressable>
+      {open && <View style={{ marginTop: 10 }}>{children}</View>}
+    </Glass>
   );
 }
 
@@ -290,7 +405,7 @@ function SheetBody({ ctx, title, subtitle, onClose, children }: { ctx: Ctx; titl
           {!!subtitle && <Text style={ctx.s.meta}>{subtitle}</Text>}
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel={`Close ${title}`} onPress={onClose} hitSlop={10}>
-          <X color={ctx.T.muted} size={18} />
+          <X color={ctx.T.onSurfaceVariant} size={18} />
         </Pressable>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>

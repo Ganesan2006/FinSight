@@ -1,19 +1,32 @@
 // ============================================================
-// SYSTEM SCREENS — Notifications · Global Search · Profile/
-// Settings · Export & Import data · Reports · Budgets · Help
+// SYSTEM SCREENS — Notifications · Global Search · Profile/Settings ·
+// Export & CSV Import · Exchange Rates · Reports · Budgets · Subscription · Help
 // ============================================================
-import React, { useEffect, useMemo, useState } from "react";
-import { Alert, Platform, Pressable, Text, TextInput, View } from "react-native";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Platform, Pressable, Text, TextInput, View } from "react-native";
 import * as Crypto from "expo-crypto";
-import { BarChart3, Bell, Check, ChevronRight, CreditCard, Download, FileText, Globe, Moon, Search, Settings, Share2, ShieldCheck, Sparkles, Sun, Tags, Trash2, Upload } from "lucide-react-native";
+import {
+  Activity, BarChart3, Bell, Check, ChevronLeft, ChevronRight, CreditCard, FileText,
+  Globe, KeyRound, Moon, Pencil, Search, Settings, Share2, ShieldCheck, Sparkles, Sun, Trash2, Upload,
+} from "lucide-react-native";
 import { ScreenProps } from "../types";
-import { AmountField, Badge, Bar, Chips, EmptyState, Field, Glass, Header, PrimaryButton, Row, Section } from "../../components/glass/primitives";
-import { billStatus } from "../bill/BillScreens";
+import {
+  Accordion, AmountField, Badge, Bar, Chips, DateField, EmptyState, Field, Glass, Header, PrimaryButton, Row, Section,
+} from "../../components/glass/primitives";
+import { AdaptiveDialog } from "../../components/web/WebDialog";
 import * as rest from "../../lib/restClient";
 import type { SubscriptionPlan, SubscriptionRecord } from "../../lib/restClient";
 import { IosShortcutBridgeCard, SmsReviewList, useSmsImportFlow } from "../../components/sms/SmsImportPanel";
-import { localIsoDate } from "../../lib/format";
+import { formatCurrency, localIsoDate } from "../../lib/format";
 import { yieldToMain } from "../../lib/webScheduling";
+import { FONT_FAMILY, RADII, TYPOGRAPHY } from "../../theme/glass";
+
+const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "SGD"];
+const isValidIsoDate = (value: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+};
 
 function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
@@ -35,67 +48,132 @@ function parseCsv(text: string): string[][] {
   return rows;
 }
 
+interface ParsedCsvRow {
+  row: number;
+  date: string;
+  type: string;
+  amount: number;
+  amountText: string;
+  currency: string;
+  category: string;
+  description: string;
+  note: string;
+  account_id: string;
+  to_account_id: string;
+  to_amount?: number;
+  toAmountText: string;
+  to_currency: string;
+  exchange_rate?: number;
+}
+
+const isRowValid = (item: ParsedCsvRow) =>
+  isValidIsoDate(item.date)
+  && ["income", "expense", "transfer"].includes(item.type)
+  && Number.isFinite(item.amount) && item.amount > 0
+  && /^[A-Z]{3}$/.test(item.currency);
+
 function parseTransactionCsv(text: string) {
   const data = parseCsv(text);
-  if (data.length < 2) throw new Error("Paste a header row and at least one transaction row.");
+  if (data.length < 2) throw new Error("Provide a header row and at least one transaction row.");
   const headers = data[0].map((value) => value.trim().toLowerCase());
   const at = (row: string[], key: string) => row[headers.indexOf(key)]?.trim() || "";
-  const mapped = data.slice(1).map((row, index) => ({
-    row: index + 2, date: at(row, "date"), type: at(row, "type").toLowerCase(), amount: Number(at(row, "amount")),
+  const rows: ParsedCsvRow[] = data.slice(1).map((row, index) => ({
+    row: index + 2,
+    date: at(row, "date"),
+    type: at(row, "type").toLowerCase(),
+    amount: Number(at(row, "amount")),
     amountText: at(row, "amount"),
-    currency: at(row, "currency").toUpperCase(), category: at(row, "category") || "Other",
-    description: at(row, "description") || at(row, "title") || "CSV transaction", note: at(row, "note"),
-    account_id: at(row, "account_id"), to_account_id: at(row, "to_account_id"),
-    to_amount: Number(at(row, "to_amount")) || undefined, toAmountText: at(row, "to_amount"),
+    currency: at(row, "currency").toUpperCase(),
+    category: at(row, "category") || "Other",
+    description: at(row, "description") || at(row, "title") || "CSV transaction",
+    note: at(row, "note"),
+    account_id: at(row, "account_id"),
+    to_account_id: at(row, "to_account_id"),
+    to_amount: Number(at(row, "to_amount")) || undefined,
+    toAmountText: at(row, "to_amount"),
     to_currency: at(row, "to_currency").toUpperCase(),
     exchange_rate: Number(at(row, "exchange_rate")) || undefined,
   }));
-  const accepted = mapped.filter((item) => isValidIsoDate(item.date)
-    && ["income", "expense", "transfer"].includes(item.type) && Number.isFinite(item.amount) && item.amount > 0 && /^[A-Z]{3}$/.test(item.currency)) as Array<(typeof mapped)[number] & { type: "income" | "expense" | "transfer" }>;
-  const ignored = mapped.length - accepted.length;
-  return { accepted, ignored, total: mapped.length };
+  return { rows, total: rows.length };
 }
-
-const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "SGD"];
-const isValidIsoDate = (value: string) => {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const date = new Date(`${value}T00:00:00.000Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
-};
 
 // ---------------- Notifications center ----------------
 export function NotificationsScreen({ E, ctx }: ScreenProps) {
-  // auto-generated alerts: overdue bills, dues due soon, goal conflicts
-  const alerts = useMemo(() => {
-    const list: { id: string; title: string; body: string; tone: "coral" | "gold" | "violet" | "mint" }[] = [];
-    E.overdueBills.forEach((b) => list.push({ id: "ob" + b.id, title: `Overdue bill: ${b.name}`, body: `${ctx.money(b.amount)} was due on ${ctx.fmtDate(b.date)}. Mark it paid to clear this alert.`, tone: "coral" }));
-    E.bills.filter((b) => b.status.toLowerCase() !== "paid" && billStatus(b, ctx.iso()).label === "Due soon").forEach((b) => list.push({ id: "ds" + b.id, title: `${b.name} due soon`, body: `${ctx.money(b.amount)} scheduled for ${ctx.fmtDate(b.date)}.`, tone: "gold" }));
-    E.budgetAlerts.forEach((budget) => list.push({
-      id: budget.id,
-      title: budget.over ? `${budget.category} budget exceeded` : `${budget.category} budget nearly used`,
-      body: budget.over
-        ? `${ctx.money(Math.abs(budget.amount), budget.currency)} over the recorded limit (${Math.round(budget.percent)}% used).`
-        : `${Math.round(budget.percent)}% used · ${ctx.money(budget.amount, budget.currency)} remains this month.`,
-      tone: budget.over ? "coral" : "gold",
-    }));
-    E.dues.filter((d) => d.direction === "owed_to_me" && new Date(d.date) < new Date(ctx.iso()) && d.amount - d.paid > 0).forEach((d) => list.push({ id: "od" + d.id, title: `Collect from ${d.person}`, body: `${ctx.money(d.amount - d.paid)} is past its due date.`, tone: "violet" }));
-    if (E.goals.length) {
-      const need = E.goals.reduce((n, g) => { const m = Math.max(1, Math.ceil((new Date(g.date).getTime() - Date.now()) / (30 * 86400000))); return n + Math.max(0, g.target - g.saved) / m; }, 0);
-      if (need > E.availableSavings) list.push({ id: "gc", title: "Goal conflict detected", body: `Your goals need ${ctx.money(Math.round(need))}/mo but only ${ctx.money(Math.round(E.availableSavings))} is available. Open Goal planning.`, tone: "coral" });
-    }
-    return list;
-  }, [E.bills, E.dues, E.goals, E.availableSavings, E.budgetAlerts]);
+  const [filter, setFilter] = useState<"all" | "unread" | "due">("all");
+  const alerts = E.smartAlerts;
+  const visibleAlerts = useMemo(() => {
+    return alerts.filter((a) => {
+      if (filter === "unread") return !E.readAlertIds[a.id];
+      if (filter === "due") return a.kind === "due";
+      return true;
+    });
+  }, [alerts, filter, E.readAlertIds]);
+
   return (
     <>
-      <Header ctx={ctx} title="Notifications" sub="Alerts from your recorded bills, dues and goals." />
-      <Section ctx={ctx} title="Smart alerts" right={`${alerts.length}`} />
+      <View style={[ctx.s.herotop, { marginBottom: 14 }]}>
+        <View>
+          <Text style={ctx.s.eyebrow}>FINSIGHT GLASS</Text>
+          <Text style={ctx.s.h1}>Notifications</Text>
+        </View>
+        {alerts.length > 0 && (
+          <Pressable accessibilityRole="button" onPress={E.markAllAlertsRead} style={[ctx.s.kindTile, { marginVertical: 0 }]}>
+            <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.link }}>
+              {E.unreadAlertCount === 0 ? "All caught up" : "Mark all read"}
+            </Text>
+          </Pressable>
+        )}
+      </View>
+
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+        {([["all", `All (${alerts.length})`], ["unread", `Unread (${E.unreadAlertCount})`], ["due", "Dues & Bills"]] as const).map(([key, label]) => {
+          const active = filter === key;
+          return (
+            <Pressable
+              key={key}
+              accessibilityRole="button"
+              onPress={() => setFilter(key)}
+              style={[ctx.s.kindTile, active && ctx.s.kindActive]}
+            >
+              <Text style={{ ...TYPOGRAPHY.labelSm, color: active ? ctx.T.onPrimary : ctx.T.onSurface }}>{label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
       <Glass ctx={ctx} style={ctx.s.card}>
-        {alerts.length ? alerts.map((a) => (
-          <View key={a.id} style={ctx.s.cat}>
-            <View style={ctx.s.herotop}><Text style={ctx.s.title}>{a.title}</Text><Badge ctx={ctx} label={a.tone === "coral" ? "Urgent" : a.tone === "gold" ? "Soon" : "Info"} color={a.tone === "coral" ? ctx.T.text : a.tone === "gold" ? ctx.T.text : ctx.T.emerald} /></View>
-            <Text style={[ctx.s.meta, { marginTop: 5, lineHeight: 15 }]}>{a.body}</Text>
-          </View>
-        )) : <EmptyState ctx={ctx} text="All clear — nothing needs your attention." />}
+        {visibleAlerts.length ? visibleAlerts.map((a) => {
+          const unread = !E.readAlertIds[a.id];
+          return (
+            <View
+              key={a.id}
+              style={[
+                ctx.s.cat,
+                unread && { borderLeftWidth: 3, borderLeftColor: ctx.T.primary, paddingLeft: 10 },
+              ]}
+            >
+              <View style={ctx.s.herotop}>
+                <Text style={[ctx.s.title, { flex: 1 }]}>{a.title}</Text>
+                <View style={{ flexDirection: "row", gap: 6 }}>
+                  {unread && <Badge ctx={ctx} label="New" tone="primary" />}
+                  <Badge ctx={ctx} label={a.tone === "error" ? "Urgent" : a.tone === "warning" ? "Soon" : "Info"} tone={a.tone} />
+                </View>
+              </View>
+              <Text style={[ctx.s.meta, { marginTop: 5, lineHeight: 18 }]}>{a.body}</Text>
+              <Pressable
+                accessibilityRole="button"
+                style={{ marginTop: 8, alignSelf: "flex-start" }}
+                onPress={() => {
+                  E.markAlertRead(a.id);
+                  if (a.targetTab) E.setTab(a.targetTab);
+                  if (a.targetSubpage) E.setSubpage(a.targetSubpage);
+                }}
+              >
+                <Text style={ctx.s.link}>{a.actionLabel} →</Text>
+              </Pressable>
+            </View>
+          );
+        }) : <EmptyState ctx={ctx} text="All clear — nothing matches this filter." />}
       </Glass>
     </>
   );
@@ -104,39 +182,97 @@ export function NotificationsScreen({ E, ctx }: ScreenProps) {
 // ---------------- Global search ----------------
 export function SearchScreen({ E, ctx }: ScreenProps) {
   const [q, setQ] = useState("");
+  const [scope, setScope] = useState<"all" | "tx" | "account" | "bill_goal" | "due" | "invest">("all");
   const needle = q.trim().toLowerCase();
-  const tx = needle ? E.tx.filter((t) => (t.title + " " + t.category).toLowerCase().includes(needle)).slice(0, 6) : [];
-  const dues = needle ? E.dues.filter((d) => d.person.toLowerCase().includes(needle)).slice(0, 4) : [];
-  const assets = needle ? E.assets.filter((a) => (a.name + " " + a.type).toLowerCase().includes(needle)).slice(0, 4) : [];
-  const goals = needle ? E.goals.filter((g) => g.name.toLowerCase().includes(needle)).slice(0, 4) : [];
-  const bills = needle ? E.bills.filter((b) => b.name.toLowerCase().includes(needle)).slice(0, 4) : [];
-  const none = needle && !tx.length && !dues.length && !assets.length && !goals.length && !bills.length;
+
+  const tx = needle && (scope === "all" || scope === "tx")
+    ? E.tx.filter((t) => (t.title + " " + t.category + " " + (t.note || "")).toLowerCase().includes(needle)).slice(0, 8)
+    : [];
+  const accounts = needle && (scope === "all" || scope === "account")
+    ? E.accounts.filter((a) => (a.name + " " + (a.institutionName || "") + " " + a.currency).toLowerCase().includes(needle)).slice(0, 6)
+    : [];
+  const dues = needle && (scope === "all" || scope === "due")
+    ? E.dues.filter((d) => (d.person + " " + (d.note || "")).toLowerCase().includes(needle)).slice(0, 6)
+    : [];
+  const assets = needle && (scope === "all" || scope === "invest")
+    ? E.assets.filter((a) => (a.name + " " + a.type).toLowerCase().includes(needle)).slice(0, 6)
+    : [];
+  const goals = needle && (scope === "all" || scope === "bill_goal")
+    ? E.goals.filter((g) => g.name.toLowerCase().includes(needle)).slice(0, 6)
+    : [];
+  const bills = needle && (scope === "all" || scope === "bill_goal")
+    ? E.bills.filter((b) => (b.name + " " + b.category).toLowerCase().includes(needle)).slice(0, 6)
+    : [];
+
+  const totalMatches = tx.length + accounts.length + dues.length + assets.length + goals.length + bills.length;
   const go = (sub: string, sel?: any) => { if (sel !== undefined) E.setSelected(sel); E.setSubpage(sub); };
+
   return (
     <>
-      <Header ctx={ctx} title="Search" sub="Find anything across Spend, Due, Invest, Goal and Bill." />
-      <View style={[ctx.s.amountBox, { height: 46 }]}>
-        <Search size={15} color={ctx.T.muted} />
-        <TextInput value={q} onChangeText={setQ} placeholder="Try “rent”, “Maya”, “gold”…" placeholderTextColor={ctx.T.faint} style={{ flex: 1, color: ctx.T.text, fontSize: 11 }} />
+      <View style={[ctx.s.herotop, { marginBottom: 12 }]}>
+        <View>
+          <Text style={ctx.s.eyebrow}>FINSIGHT GLASS</Text>
+          <Text style={ctx.s.h1}>Search workspace</Text>
+        </View>
+        {Platform.OS === "web" && <Badge ctx={ctx} label="⌘K" tone="neutral" />}
       </View>
+
+      <View style={[ctx.s.amountBox, { height: 48, borderRadius: RADII.lg }]}>
+        <Search size={17} color={ctx.T.onSurfaceVariant} />
+        <TextInput
+          accessibilityLabel="Global workspace search"
+          value={q}
+          onChangeText={setQ}
+          autoFocus={Platform.OS === "web"}
+          placeholder="Search transactions, bills, goals, accounts…"
+          placeholderTextColor={ctx.T.outline}
+          style={{ flex: 1, color: ctx.T.onSurface, ...TYPOGRAPHY.bodyMd }}
+        />
+      </View>
+
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
+        {([
+          ["all", "All"],
+          ["tx", "Transactions"],
+          ["account", "Accounts"],
+          ["bill_goal", "Bills & Goals"],
+          ["due", "Dues"],
+          ["invest", "Investments"],
+        ] as const).map(([key, label]) => {
+          const active = scope === key;
+          return (
+            <Pressable key={key} accessibilityRole="button" onPress={() => setScope(key)} style={[ctx.s.kindTile, active && ctx.s.kindActive]}>
+              <Text style={{ ...TYPOGRAPHY.labelSm, color: active ? ctx.T.onPrimary : ctx.T.onSurface }}>{label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
       {!needle && (
         <Glass ctx={ctx} style={ctx.s.card}>
-          {[["Accounts", "Bank, cash & credit"], ["Transactions", "Full history"], ["Goal conflict analysis", "The planner"], ["Portfolio breakdown", "Allocation view"], ["Export data", "Backup"]].map(([t, d]) => (
+          {[
+            ["Accounts", "Balances, reconcile & connections"],
+            ["Transactions", "Full paginated history"],
+            ["Categories", "Manage expense & income tags"],
+            ["Spending pace", "Monthly budgets & rollover"],
+            ["Goal conflict analysis", "Shortfall & waterfall planner"],
+            ["Portfolio breakdown", "Allocation & net worth"],
+            ["Export data", "JSON backup & CSV import/export"],
+          ].map(([t, d]) => (
             <Row key={t} ctx={ctx} title={t} sub={d} amount="" icon={ChevronRight} onPress={() => go(t)} />
           ))}
         </Glass>
       )}
-      {!!tx.length && <><Section ctx={ctx} title="Transactions" />
-        <Glass ctx={ctx} style={ctx.s.card}>{tx.map((t) => <Row key={t.id} ctx={ctx} title={t.title} sub={`${t.category} · ${ctx.fmtDate(t.date)}`} amount={ctx.money(t.amount)} onPress={() => go("Transaction detail", t)} />)}</Glass></>}
-      {!!dues.length && <><Section ctx={ctx} title="Dues" />
-        <Glass ctx={ctx} style={ctx.s.card}>{dues.map((d) => <Row key={d.id} ctx={ctx} title={d.person} sub={ctx.fmtDate(d.date)} amount={ctx.money(d.amount - d.paid)} onPress={() => go("Due detail", d)} />)}</Glass></>}
-      {!!assets.length && <><Section ctx={ctx} title="Investments" />
-        <Glass ctx={ctx} style={ctx.s.card}>{assets.map((a) => <Row key={a.id} ctx={ctx} title={a.name} sub={a.type} amount={ctx.money(a.value)} onPress={() => go("Investment detail", a)} />)}</Glass></>}
-      {!!goals.length && <><Section ctx={ctx} title="Goals" />
-        <Glass ctx={ctx} style={ctx.s.card}>{goals.map((g) => <Row key={g.id} ctx={ctx} title={g.name} sub={g.priority} amount={ctx.money(g.saved)} onPress={() => go("Goal detail", g)} />)}</Glass></>}
-      {!!bills.length && <><Section ctx={ctx} title="Bills" />
-        <Glass ctx={ctx} style={ctx.s.card}>{bills.map((b) => <Row key={b.id} ctx={ctx} title={b.name} sub={`${b.frequency} · ${ctx.fmtDate(b.date)}`} amount={ctx.money(b.amount)} onPress={() => go("Bill detail", b)} />)}</Glass></>}
-      {none && <EmptyState ctx={ctx} text={`Nothing found for “${q}”.`} />}
+
+      {!!needle && <Text style={[ctx.s.meta, { marginBottom: 8 }]}>{totalMatches} match{totalMatches === 1 ? "" : "es"} across workspace</Text>}
+
+      {!!accounts.length && <><Section ctx={ctx} title="Accounts" /><Glass ctx={ctx} style={ctx.s.card}>{accounts.map((a) => <Row key={a.id} ctx={ctx} title={a.name} sub={`${a.type}${a.accountMask ? ` · ••${a.accountMask}` : ""}`} amount={ctx.money(a.balance, a.currency)} onPress={() => go("Accounts")} />)}</Glass></>}
+      {!!tx.length && <><Section ctx={ctx} title="Transactions" /><Glass ctx={ctx} style={ctx.s.card}>{tx.map((t) => <Row key={t.id} ctx={ctx} title={t.title} sub={`${t.category} · ${ctx.fmtDate(t.date)}`} amount={ctx.money(t.amount, t.currency)} onPress={() => go("Transaction detail", t)} />)}</Glass></>}
+      {!!dues.length && <><Section ctx={ctx} title="Dues" /><Glass ctx={ctx} style={ctx.s.card}>{dues.map((d) => <Row key={d.id} ctx={ctx} title={d.person} sub={ctx.fmtDate(d.date)} amount={ctx.money(d.amount - d.paid, d.currency)} onPress={() => go("Due detail", d)} />)}</Glass></>}
+      {!!assets.length && <><Section ctx={ctx} title="Investments" /><Glass ctx={ctx} style={ctx.s.card}>{assets.map((a) => <Row key={a.id} ctx={ctx} title={a.name} sub={a.type} amount={ctx.money(a.value, a.currency)} onPress={() => go("Investment detail", a)} />)}</Glass></>}
+      {!!goals.length && <><Section ctx={ctx} title="Goals" /><Glass ctx={ctx} style={ctx.s.card}>{goals.map((g) => <Row key={g.id} ctx={ctx} title={g.name} sub={g.priority} amount={ctx.money(g.saved, g.currency)} onPress={() => go("Goal detail", g)} />)}</Glass></>}
+      {!!bills.length && <><Section ctx={ctx} title="Bills" /><Glass ctx={ctx} style={ctx.s.card}>{bills.map((b) => <Row key={b.id} ctx={ctx} title={b.name} sub={`${b.frequency} · ${ctx.fmtDate(b.date)}`} amount={ctx.money(b.amount, b.currency)} onPress={() => go("Bill detail", b)} />)}</Glass></>}
+      {!!needle && totalMatches === 0 && <EmptyState ctx={ctx} text={`Nothing found for “${q}”.`} />}
     </>
   );
 }
@@ -150,72 +286,87 @@ export function SettingsScreen({ E, ctx }: ScreenProps) {
   const [incomeCurrency, setIncomeCurrency] = useState(E.monthlyIncomeCurrency || E.currency);
   const incomeCurrencyOptions = [...new Set([...CURRENCIES, E.currency, ...E.accounts.map((account) => account.currency)])];
   const sms = useSmsImportFlow(E);
+
   const confirmSmsImport = () => {
-    Alert.alert(
+    E.openConfirm(
       "Import payment SMS?",
-      "Finance Copilot will scan up to 100 recent SMS messages. Regex filters likely transaction alerts before parsing; you review any candidates before saving.",
+      "Finsight will scan up to 100 recent SMS messages. Regex filters likely transaction alerts before parsing; you review any candidates before saving.",
       [
-        { text: "Cancel", style: "cancel" },
-        { text: "Continue", onPress: () => { void sms.syncSms(); } },
+        { label: "Continue", tone: "primary" as const, onPress: () => sms.syncSms() },
+        { label: "Cancel", tone: "neutral" as const, onPress: () => {} },
       ],
     );
   };
+
   return (
     <>
-      <Header ctx={ctx} title="Profile & settings" sub="Your account, preferences and privacy." />
+      <Header ctx={ctx} title="Settings" sub="Your profile, preferences, SMS import & privacy." />
       <Glass ctx={ctx} style={ctx.s.card}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12, paddingVertical: 10 }}>
-          <View style={ctx.s.profileAvatar}><Text style={{ color: ctx.T.whiteInk, fontWeight: "700", fontSize: 15 }}>{E.profile?.fullName.slice(0, 1).toUpperCase()}</Text></View>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12, paddingVertical: 12 }}>
+          <View style={ctx.s.profileAvatar}><Text style={{ color: ctx.T.onPrimary, fontWeight: "700", fontSize: 15 }}>{E.profile?.fullName.slice(0, 1).toUpperCase()}</Text></View>
           <View style={{ flex: 1, minWidth: 140 }}>
-            <Text style={[ctx.s.title, { fontSize: 13 }]}>{E.profile?.fullName}</Text>
-            <Text style={ctx.s.meta} numberOfLines={2}>{E.profile?.email} · {E.profile?.phone}</Text>
+            <Text style={ctx.s.title}>{E.profile?.fullName}</Text>
+            <Text style={ctx.s.meta} numberOfLines={2}>{E.profile?.email}{E.profile?.phone ? ` · ${E.profile.phone}` : ""}</Text>
           </View>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
-            <Badge ctx={ctx} label={E.cloud ? "SERVER" : "API OFF"} color={E.cloud ? ctx.T.emerald : ctx.T.text} />
-            <Pressable style={ctx.s.pay} onPress={() => setEditingProfile((v) => !v)}><Text style={{ color: ctx.T.whiteInk, fontSize: 10, fontWeight: "700" }}>{editingProfile ? "Close" : "Edit"}</Text></Pressable>
+            <Badge ctx={ctx} label={E.cloud ? "SERVER" : "API OFF"} tone={E.cloud ? "primary" : "neutral"} />
+            <Pressable style={[ctx.s.pay, { backgroundColor: ctx.T.primaryContainer }]} onPress={() => setEditingProfile((v) => !v)}>
+              <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onPrimaryContainer }}>{editingProfile ? "Close" : "Edit"}</Text>
+            </Pressable>
           </View>
         </View>
+        {editingProfile && (
+          <View style={{ paddingTop: 10, paddingBottom: 12, borderTopWidth: 1, borderTopColor: ctx.T.divider }}>
+            <Field ctx={ctx} label="Full name" value={fullName} onChangeText={setFullName} />
+            <PrimaryButton ctx={ctx} label="Save profile" onPress={() => { E.updateProfile({ fullName }); setEditingProfile(false); }} disabled={!fullName.trim()} />
+          </View>
+        )}
       </Glass>
-      {editingProfile && <Glass ctx={ctx} style={ctx.s.card}>
-        <Field ctx={ctx} label="Full name" value={fullName} onChangeText={setFullName} />
-        <PrimaryButton ctx={ctx} label="Save profile" onPress={() => { E.updateProfile({ fullName }); setEditingProfile(false); }} disabled={!fullName.trim()} />
-      </Glass>}
 
       <Section ctx={ctx} title="Preferences" />
       <Glass ctx={ctx} style={ctx.s.card}>
         <View style={ctx.s.row}>
-          <View style={ctx.s.rowIcon}>{darkMode ? <Moon size={15} color={ctx.T.link} /> : <Sun size={15} color={ctx.T.link} />}</View>
-          <View style={{ flex: 1, minWidth: 0 }}><Text style={ctx.s.title}>Appearance</Text><Text style={ctx.s.meta}>Liquid Glass {E.themeName} mode</Text></View>
-          <Pressable style={[ctx.s.pay, { flexShrink: 0 }]} onPress={E.toggleTheme}><Text style={{ color: ctx.T.whiteInk, fontSize: 10, fontWeight: "700" }}>{darkMode ? "Switch to light" : "Switch to dark"}</Text></Pressable>
+          <View style={ctx.s.rowIcon}>{darkMode ? <Moon size={16} color={ctx.T.onPrimaryContainer} /> : <Sun size={16} color={ctx.T.onPrimaryContainer} />}</View>
+          <View style={{ flex: 1, minWidth: 0 }}><Text style={ctx.s.title}>Appearance</Text><Text style={ctx.s.meta}>Finsight Glass {E.themeName} mode</Text></View>
+          <Pressable style={[ctx.s.pay, { flexShrink: 0 }]} onPress={E.toggleTheme}>
+            <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onPrimary }}>{darkMode ? "Switch to light" : "Switch to dark"}</Text>
+          </Pressable>
         </View>
         <View style={ctx.s.cat}>
-          <Text style={[ctx.s.meta, { marginBottom: 6 }]}>Currency</Text>
+          <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Reporting currency</Text>
           <Chips ctx={ctx} options={[...new Set([...CURRENCIES, E.currency, ...E.accounts.map((account) => account.currency)])]} value={E.currency} onChange={E.changeCurrency} />
         </View>
-        <Row ctx={ctx} title="Exchange rates" sub={`Convert recorded currencies to ${E.currency} using your own rates`} amount="" icon={Globe} onPress={() => E.setSubpage("Exchange rates")} />
+        <Row ctx={ctx} title="Exchange rates" sub={`Manage conversion rates to ${E.currency}`} amount={`${E.exchangeRates.length}`} icon={Globe} onPress={() => E.setSubpage("Exchange rates")} />
+        <Row ctx={ctx} title="Change password" sub={`Send a secure reset link to ${E.profile?.email}`} amount="" icon={KeyRound} onPress={() => { if (E.profile?.email) void E.resetPassword(E.profile.email); }} />
       </Glass>
 
       <Section ctx={ctx} title="Income reference" />
       <Glass ctx={ctx} style={ctx.s.card}>
-        <Text style={[ctx.s.meta, { marginBottom: 8, lineHeight: 16 }]}>Optional monthly take-home income. FinSight converts it to your reporting currency only when you add a matching exchange rate.</Text>
+        <Text style={[ctx.s.meta, { marginTop: 8, marginBottom: 8, lineHeight: 18 }]}>Optional monthly take-home income used by goal conflict & pace calculators.</Text>
         <AmountField ctx={ctx} symbol={incomeCurrency} value={monthlyIncomeValue} onChangeText={setMonthlyIncomeValue} />
-        <Text style={[ctx.s.meta, { marginBottom: 5 }]}>Income currency</Text>
-        <Chips ctx={ctx} options={[...incomeCurrencyOptions, "Other"]} value={incomeCurrencyOptions.includes(incomeCurrency) ? incomeCurrency : "Other"} onChange={(value) => setIncomeCurrency(value === "Other" ? "XXX" : value)} />
-        {!incomeCurrencyOptions.includes(incomeCurrency) && <Field ctx={ctx} label="Other currency (ISO code)" value={incomeCurrency} onChangeText={(value) => setIncomeCurrency(value.toUpperCase().slice(0, 3))} />}
-        <PrimaryButton ctx={ctx} label="Save income reference" onPress={() => E.updateMonthlyIncome(Number(monthlyIncomeValue || 0), incomeCurrency)} disabled={!/^[A-Z]{3}$/.test(incomeCurrency) || !Number.isFinite(Number(monthlyIncomeValue || 0)) || Number(monthlyIncomeValue || 0) < 0} />
+        <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Income currency</Text>
+        <Chips ctx={ctx} options={[...incomeCurrencyOptions, "Other"]} value={incomeCurrencyOptions.includes(incomeCurrency) ? incomeCurrency : "Other"} onChange={(value) => setIncomeCurrency(value === "Other" ? "" : value)} />
+        {!incomeCurrencyOptions.includes(incomeCurrency) && <Field ctx={ctx} label="Other currency (ISO code)" value={incomeCurrency} onChangeText={(value) => setIncomeCurrency(value.toUpperCase().slice(0, 3))} placeholder="CAD" />}
+        <View style={{ paddingBottom: 10 }}>
+          <PrimaryButton ctx={ctx} label="Save income reference" onPress={() => E.updateMonthlyIncome(Number(monthlyIncomeValue || 0), incomeCurrency)} disabled={!/^[A-Z]{3}$/.test(incomeCurrency) || !Number.isFinite(Number(monthlyIncomeValue || 0)) || Number(monthlyIncomeValue || 0) < 0} />
+        </View>
       </Glass>
 
       <Section ctx={ctx} title="Subscription" right="Explore plans" onPress={() => E.setSubpage("Subscription")} />
       <Glass ctx={ctx} style={ctx.s.card}>
-        <Row ctx={ctx} title="Plans & billing" sub="Compare Free, Plus and Pro for your individual workspace." amount="" icon={CreditCard} onPress={() => E.setSubpage("Subscription")} />
+        <Row ctx={ctx} title="Plans & billing" sub={`Current plan: ${E.subscription.plan.toUpperCase()}`} amount="" icon={CreditCard} onPress={() => E.setSubpage("Subscription")} />
       </Glass>
 
       <Section ctx={ctx} title="Data & privacy" />
       <Glass ctx={ctx} style={ctx.s.card}>
         <View style={ctx.s.cat}>
           <Text style={ctx.s.title}>Import payment SMS</Text>
-          <Text style={[ctx.s.meta, { marginTop: 4, lineHeight: 15 }]}>Nothing is read or parsed automatically. On Android, tap Review recent SMS to scan up to 2,500 inbox alerts locally and review matches. On iOS, connect Apple Shortcuts or use CSV import.</Text>
-          <View style={{ marginTop: 12 }}><PrimaryButton ctx={ctx} label={sms.smsBusy ? "Reading messages…" : "Review recent SMS"} onPress={confirmSmsImport} disabled={sms.smsBusy || !E.cloud || Platform.OS !== "android"} /></View>
+          <Text style={[ctx.s.meta, { marginTop: 4, lineHeight: 18 }]}>
+            Nothing is read automatically. On Android, tap Review recent SMS to scan inbox alerts and confirm matches. On iOS, connect Apple Shortcuts or paste SMS.
+          </Text>
+          <View style={{ marginTop: 12 }}>
+            <PrimaryButton ctx={ctx} label={sms.smsBusy ? "Reading messages…" : "Review recent SMS"} onPress={confirmSmsImport} disabled={sms.smsBusy || !E.cloud || Platform.OS !== "android"} />
+          </View>
           <SmsReviewList
             E={E}
             ctx={ctx}
@@ -224,6 +375,8 @@ export function SettingsScreen({ E, ctx }: ScreenProps) {
             smsCandidates={sms.smsCandidates}
             setSmsCandidates={sms.setSmsCandidates}
             smsScanSummary={sms.smsScanSummary}
+            hasRetryableSms={sms.hasRetryableSms}
+            retryFailedJob={sms.retryFailedJob}
             hasMoreOlderSms={sms.hasMoreOlderSms}
             scanOlderSms={sms.scanOlderSms}
             dismissCandidates={sms.dismissCandidates}
@@ -231,33 +384,40 @@ export function SettingsScreen({ E, ctx }: ScreenProps) {
           />
           <IosShortcutBridgeCard ctx={ctx} />
         </View>
-        <Row ctx={ctx} title="Export data" sub="JSON backup of your workspace" amount="" icon={Share2} onPress={() => E.setSubpage("Export data")} />
-        <Row ctx={ctx} title="Smart alerts" sub="Bills, dues and goal warnings" amount="" icon={Bell} onPress={() => E.setSubpage("Notifications")} />
-        <Row ctx={ctx} title="Manage accounts" sub="Balances and connection options" amount="" icon={Settings} onPress={() => { E.setTab("Spend"); E.setSubpage("Accounts"); }} />
+        <Row ctx={ctx} title="Export data & CSV import" sub="JSON backup and CSV batch import" amount="" icon={Share2} onPress={() => E.setSubpage("Export data")} />
+        <Row ctx={ctx} title="Smart alerts" sub="Bills, budgets and goal warnings" amount={`${E.unreadAlertCount} unread`} icon={Bell} onPress={() => E.setSubpage("Notifications")} />
+        <Row ctx={ctx} title="Manage accounts" sub="Balances, reconcile & providers" amount="" icon={Settings} onPress={() => { E.setTab("Spend"); E.setSubpage("Accounts"); }} />
         <View style={ctx.s.securityNote}>
           <ShieldCheck size={16} color={ctx.T.link} />
-          <Text style={[ctx.s.meta, { flex: 1, lineHeight: 15 }]}>
-            {E.cloud ? "Your requests use a signed-in account. The backend scopes database queries to your user ID; keep API and Supabase service keys on the server." : "Connect to the Supabase backed API to use and save your financial workspace."}
+          <Text style={[ctx.s.meta, { flex: 1, lineHeight: 18 }]}>
+            {E.cloud ? "Signed-in requests are scoped to your user ID by the backend." : "Connect to the backend API to save your workspace."}
           </Text>
         </View>
       </Glass>
 
-      <PrimaryButton ctx={ctx} label="Sign out" onPress={E.logout} danger />
-      <Pressable style={ctx.s.deleteButton} onPress={() => Alert.alert(
-        "Delete account?",
-        "Your account will be locked immediately. Sign in within 7 days to cancel; after that, account data is permanently deleted.",
-        [{ text: "Cancel", style: "cancel" }, { text: "Schedule deletion", style: "destructive", onPress: () => { void E.deleteAccount(); } }],
-      )}>
-        <Text style={{ color: ctx.T.text, fontSize: 11, fontWeight: "700" }}>Delete account · 7-day recovery</Text>
+      <PrimaryButton ctx={ctx} label="Sign out" onPress={() => { void E.logout(); }} danger />
+      <Pressable
+        accessibilityRole="button"
+        style={{ paddingVertical: 14, alignItems: "center" }}
+        onPress={() => E.openConfirm(
+          "Delete account?",
+          "Your account will be locked immediately. Sign in within 7 days to cancel; after that, account data is permanently deleted.",
+          [
+            { label: "Schedule deletion", tone: "danger", onPress: () => E.deleteAccount() },
+            { label: "Cancel", tone: "neutral", onPress: () => {} },
+          ],
+        )}
+      >
+        <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.error }}>Delete account · 7-day recovery</Text>
       </Pressable>
     </>
   );
 }
 
-// ---------------- Subscription purchase ----------------
+// ---------------- Subscription ----------------
 export function SubscriptionScreen({ E, ctx }: ScreenProps) {
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
-  const [subscription, setSubscription] = useState<SubscriptionRecord>({ plan: "free", status: "active", billing_cycle: "monthly", current_period_end: null });
+  const [subscription, setSubscription] = useState<SubscriptionRecord>(E.subscription);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -269,7 +429,10 @@ export function SubscriptionScreen({ E, ctx }: ScreenProps) {
     Promise.all([rest.apiSubscriptionPlans(), rest.apiGetSubscription()]).then(([catalogue, current]) => {
       if (!active) return;
       setPlans(Array.isArray(catalogue) ? catalogue : []);
-      if (current && typeof current.plan === "string") setSubscription(current);
+      if (current && typeof current.plan === "string") {
+        setSubscription(current);
+        E.setSubscription(current);
+      }
     }).catch((error: any) => {
       if (active) setMessage(error.message || "Couldn't load subscription details.");
     }).finally(() => { if (active) setLoading(false); });
@@ -278,7 +441,7 @@ export function SubscriptionScreen({ E, ctx }: ScreenProps) {
 
   const choosePlan = async (plan: SubscriptionPlan) => {
     if (plan.id !== "free") {
-      setMessage("Paid checkout is coming soon. You will not be charged and your current plan will not change.");
+      setMessage("Paid checkout is not configured yet. You will not be charged and your current plan has not changed.");
       return;
     }
     if (busy || subscription.plan === plan.id || !E.cloud) return;
@@ -287,6 +450,7 @@ export function SubscriptionScreen({ E, ctx }: ScreenProps) {
     try {
       const current = await rest.apiSetSubscription(plan.id);
       setSubscription(current);
+      E.setSubscription(current);
       setMessage("Free plan is active for your account.");
     } catch (error: any) {
       setMessage(error.message || "Couldn't update your plan.");
@@ -295,18 +459,17 @@ export function SubscriptionScreen({ E, ctx }: ScreenProps) {
 
   return (
     <>
-      <Header ctx={ctx} title="Plans for your money" sub="Individual plans that grow with your finance workspace." />
+      <Header ctx={ctx} title="Finsight plans" sub="Individual plans that scale with your workspace." />
       <Glass ctx={ctx} style={ctx.s.card}>
-        <View style={ctx.s.herotop}>
-          <View style={ctx.s.rowIcon}><CreditCard size={17} color={ctx.T.link} /></View>
+        <View style={[ctx.s.herotop, { paddingVertical: 8 }]}>
+          <View style={ctx.s.rowIcon}><CreditCard size={17} color={ctx.T.onPrimaryContainer} /></View>
           <View style={{ flex: 1 }}>
             <Text style={ctx.s.title}>Your current plan</Text>
             <Text style={ctx.s.meta}>{subscription.plan.toUpperCase()} · {subscription.status || "active"}{subscription.current_period_end ? ` · renews ${ctx.fmtDate(String(subscription.current_period_end).slice(0, 10))}` : ""}</Text>
           </View>
-          <Badge ctx={ctx} label={E.cloud ? "ACTIVE" : "API OFF"} color={E.cloud ? ctx.T.emerald : ctx.T.text} />
+          <Badge ctx={ctx} label={E.cloud ? "ACTIVE" : "API OFF"} tone={E.cloud ? "primary" : "neutral"} />
         </View>
-        {loading && <Text style={ctx.s.help}>Loading your plans…</Text>}
-        {!E.cloud && <Text style={ctx.s.help}>Connect to the Supabase backed API to load or change your plan.</Text>}
+        {loading && <Text style={ctx.s.help}>Loading plans…</Text>}
       </Glass>
 
       <Section ctx={ctx} title="Choose a plan" />
@@ -314,28 +477,33 @@ export function SubscriptionScreen({ E, ctx }: ScreenProps) {
         {plans.map((plan) => {
           const current = subscription.plan === plan.id;
           return (
-            <Glass key={plan.id} ctx={ctx} style={[ctx.s.card, ctx.s.bentoCol, { marginBottom: ctx.layout.isWide ? 0 : 10 }]}>
+            <Glass key={plan.id} ctx={ctx} style={[ctx.s.card, ctx.s.bentoCol, { marginBottom: ctx.layout.isWide ? 0 : 10, padding: 16 }]}>
               <View style={ctx.s.herotop}>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={[ctx.s.title, { fontSize: 16 }]}>{plan.name}</Text>
+                  <Text style={[ctx.s.title, { fontSize: 17 }]}>{plan.name}</Text>
                   <Text style={[ctx.s.meta, { marginTop: 3 }]}>{plan.description}</Text>
                 </View>
-                {current && <Badge ctx={ctx} label="CURRENT" />}
+                {current && <Badge ctx={ctx} label="CURRENT" tone="primary" solid />}
               </View>
-              <Text style={[ctx.s.statBig, { marginTop: 14 }]}>{plan.price === 0 ? "Free" : `₹${plan.price}`}<Text style={ctx.s.meta}>{plan.price === 0 ? " forever" : ` / ${plan.interval || "month"}`}</Text></Text>
+              <Text style={[ctx.s.statBig, { marginTop: 14 }]}>
+                {plan.price === 0 ? "Free" : formatCurrency(plan.price, plan.currency || "INR")}
+                <Text style={ctx.s.meta}>{plan.price === 0 ? " forever" : ` / ${plan.interval || "month"}`}</Text>
+              </Text>
               {!!plan.limits && <Text style={[ctx.s.meta, { marginTop: 8 }]}>{plan.limits.accounts == null ? "Unlimited" : plan.limits.accounts} accounts · {plan.limits.goals == null ? "Unlimited" : plan.limits.goals} goals</Text>}
               <View style={{ marginTop: 12, gap: 8 }}>
-                {plan.features.map((feature) => <View key={feature} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-                  <Check size={14} color={ctx.T.link} style={{ marginTop: 1 }} />
-                  <Text style={[ctx.s.meta, { flex: 1, lineHeight: 17 }]}>{feature}</Text>
-                </View>)}
+                {plan.features.map((feature) => (
+                  <View key={feature} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+                    <Check size={14} color={ctx.T.link} style={{ marginTop: 2 }} />
+                    <Text style={[ctx.s.meta, { flex: 1, lineHeight: 18 }]}>{feature}</Text>
+                  </View>
+                ))}
               </View>
-              <View style={{ marginTop: 16, paddingBottom: 6 }}>
+              <View style={{ marginTop: 16 }}>
                 {plan.id === "free" ? (
                   <PrimaryButton ctx={ctx} label={current ? "Current plan" : busy ? "Updating…" : "Choose Free"} onPress={() => choosePlan(plan)} disabled={current || busy || !E.cloud} />
                 ) : (
-                  <Pressable style={[ctx.s.save, { opacity: 0.88 }]} onPress={() => choosePlan(plan)}>
-                    <Text style={ctx.s.saveText}>Purchase {plan.name} · coming soon</Text>
+                  <Pressable style={[ctx.s.ghostBtn, { marginTop: 0 }]} onPress={() => choosePlan(plan)}>
+                    <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onSurface }}>Purchase {plan.name} · coming soon</Text>
                   </Pressable>
                 )}
               </View>
@@ -350,49 +518,71 @@ export function SubscriptionScreen({ E, ctx }: ScreenProps) {
         {[
           [BarChart3, "Broker portfolio sync", "Groww, Kite and Angel One holdings"],
           [CreditCard, "Card statement connections", "Visa, Mastercard and American Express"],
-          [Sparkles, "Paid billing tools", "Secure checkout, renewals, receipts and plan management"],
+          [Sparkles, "Paid billing tools", "Secure checkout, renewals and receipts"],
         ].map(([Icon, title, description]: any[]) => (
           <View key={title} style={ctx.s.row}>
-            <View style={ctx.s.rowIcon}><Icon size={16} color={ctx.T.link} /></View>
+            <View style={ctx.s.rowIcon}><Icon size={16} color={ctx.T.onPrimaryContainer} /></View>
             <View style={{ flex: 1 }}><Text style={ctx.s.title}>{title}</Text><Text style={[ctx.s.meta, { marginTop: 2 }]}>{description}</Text></View>
-            <Badge ctx={ctx} label="PLANNED" color={ctx.T.text} />
+            <Badge ctx={ctx} label="PLANNED" tone="neutral" />
           </View>
         ))}
       </Glass>
-      <Text style={[ctx.s.help, { marginBottom: 12 }]}>Planned items are not available or included in paid plans yet. Current plan limits are applied by your account in the backend.</Text>
     </>
   );
 }
 
-// ---------------- Export / Import ----------------
+// ---------------- Export / CSV Import (file picker + inline row fix + chunking) ----------------
 export function DataScreen({ E, ctx }: ScreenProps) {
   const [csvText, setCsvText] = useState("");
-  const [csvPreview, setCsvPreview] = useState<ReturnType<typeof parseTransactionCsv> | null>(null);
+  const [csvFileName, setCsvFileName] = useState<string>("");
+  const [csvRows, setCsvRows] = useState<ParsedCsvRow[] | null>(null);
   const [csvAccountId, setCsvAccountId] = useState(E.accounts[0]?.id || "");
   const [csvBusy, setCsvBusy] = useState(false);
   const [csvStatus, setCsvStatus] = useState("");
   const [csvVisibleCount, setCsvVisibleCount] = useState(20);
+  const [expandedBatchId, setExpandedBatchId] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const accountLabel = (account: (typeof E.accounts)[number]) => `${account.name} · ${account.currency} · ${account.id.slice(0, 6)}`;
-  const updateCsvRow = (index: number, patch: Partial<ReturnType<typeof parseTransactionCsv>["accepted"][number]>) => {
-    setCsvPreview((current) => current ? { ...current, accepted: current.accepted.map((row, i) => i === index ? { ...row, ...patch } : row) } : current);
+  const validRows = useMemo(() => (csvRows || []).filter(isRowValid), [csvRows]);
+  const invalidCount = (csvRows?.length || 0) - validRows.length;
+
+  const updateCsvRow = (index: number, patch: Partial<ParsedCsvRow>) => {
+    setCsvRows((current) => current ? current.map((row, i) => i === index ? { ...row, ...patch } : row) : current);
   };
-  const previewCsv = () => {
+
+  const previewCsv = (raw = csvText) => {
     try {
-      setCsvPreview(parseTransactionCsv(csvText));
+      const parsed = parseTransactionCsv(raw);
+      setCsvRows(parsed.rows);
       setCsvVisibleCount(20);
       setCsvStatus("");
     } catch (error: any) {
-      setCsvPreview(null);
+      setCsvRows(null);
       setCsvStatus(error?.message || "Could not read this CSV.");
     }
   };
+
+  const handleWebFilePick = (event: any) => {
+    const file = event?.target?.files?.[0];
+    if (!file) return;
+    setCsvFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = String(reader.result || "");
+      setCsvText(content);
+      previewCsv(content);
+    };
+    reader.readAsText(file);
+  };
+
   const importCsv = async () => {
-    if (!csvPreview || !E.accounts.length) { setCsvStatus("Add an account and preview the CSV first."); return; }
+    if (!validRows.length || !E.accounts.length) { setCsvStatus("Add an account and ensure at least one valid CSV row."); return; }
     setCsvBusy(true);
     try {
       const transactions = [];
       let deadline = typeof performance !== "undefined" ? performance.now() + 50 : Date.now() + 50;
-      for (const row of csvPreview.accepted) {
+      for (const row of validRows) {
         const account = E.accounts.find((item) => item.id === row.account_id) || E.accounts.find((item) => item.id === csvAccountId);
         if (!account) throw new Error(`CSV row ${row.row}: choose a source account.`);
         if (account.currency !== row.currency) throw new Error(`CSV row ${row.row}: ${row.currency} does not match ${account.name} (${account.currency}).`);
@@ -401,10 +591,20 @@ export function DataScreen({ E, ctx }: ScreenProps) {
         const toAmount = destination ? (row.to_amount || (destination.currency === account.currency ? row.amount : 0)) : undefined;
         const exchangeRate = destination && destination.currency !== account.currency ? (row.exchange_rate || (toAmount ? toAmount / row.amount : 0)) : undefined;
         if (destination && destination.currency !== account.currency && !(toAmount && exchangeRate)) throw new Error(`CSV row ${row.row}: enter the received amount for this cross-currency transfer.`);
-        const { amountText: _amountText, toAmountText: _toAmountText, ...cleanRow } = row;
         const prepared = {
-          ...cleanRow, row_number: row.row, account_id: account.id, to_account_id: destination?.id,
-          to_amount: toAmount, to_currency: destination?.currency, exchange_rate: exchangeRate,
+          row_number: row.row,
+          account_id: account.id,
+          to_account_id: destination?.id,
+          date: row.date,
+          type: row.type as "income" | "expense" | "transfer",
+          amount: row.amount,
+          currency: row.currency,
+          to_amount: toAmount,
+          to_currency: destination?.currency,
+          exchange_rate: exchangeRate,
+          category: row.category,
+          description: row.description,
+          note: row.note,
         };
         const identity = JSON.stringify([prepared.account_id, prepared.to_account_id, prepared.date, prepared.type, prepared.amount, prepared.currency, prepared.to_amount, prepared.to_currency, prepared.exchange_rate, prepared.category, prepared.description, prepared.note]);
         const fingerprint = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, identity);
@@ -415,111 +615,215 @@ export function DataScreen({ E, ctx }: ScreenProps) {
           deadline = (typeof performance !== "undefined" ? performance.now() : Date.now()) + 50;
         }
       }
-      const result = await rest.apiImportTransactions(transactions);
+      const result = await rest.apiImportTransactions(transactions, csvFileName || undefined);
       await E.refreshCloud();
-      setCsvStatus(`${result.imported} imported · ${result.duplicates} duplicate${result.duplicates === 1 ? "" : "s"} · ${csvPreview.ignored} invalid rows skipped · ${result.errors.length} failed`);
+      setCsvStatus(`${result.imported} imported · ${result.duplicates} duplicate${result.duplicates === 1 ? "" : "s"} · ${invalidCount} invalid skipped · ${result.errors.length} failed`);
       if (result.errors.length) setCsvStatus((message) => `${message}. First issue: row ${result.errors[0].row}, ${result.errors[0].error}`);
       if (result.historyWarning) setCsvStatus((message) => `${message}. ${result.historyWarning}`);
     } catch (error: any) {
       setCsvStatus(error?.message || "CSV import failed.");
     } finally { setCsvBusy(false); }
   };
+
+  const WebInput = "input" as any;
+
   return (
     <>
-      <Header ctx={ctx} title="Export data" sub="Download a copy of your Finance Copilot workspace." />
+      <Header ctx={ctx} title="Export & import data" sub="Download backups or import CSV ledgers with deduplication." />
       <Glass ctx={ctx} style={ctx.s.note}>
-        <Text style={ctx.s.title}>Export</Text>
-        <Text style={[ctx.s.meta, { marginTop: 5, lineHeight: 15 }]}>Share a JSON workspace backup or export transactions as CSV. Transaction amounts keep their original currencies.</Text>
+        <Text style={ctx.s.title}>Backup & ledger export</Text>
+        <Text style={[ctx.s.meta, { marginTop: 4, lineHeight: 18 }]}>Transaction exports retain each entry&apos;s original currency.</Text>
         <View style={{ marginTop: 12 }}><PrimaryButton ctx={ctx} label="Download backup (JSON)" onPress={E.exportData} /></View>
-        <View style={{ marginTop: 12 }}><PrimaryButton ctx={ctx} label="Export transactions (CSV)" onPress={E.exportTransactionsCsv} /></View>
+        <View style={{ marginTop: 8 }}><Pressable style={ctx.s.ghostBtn} onPress={E.exportTransactionsCsv}><Text style={{ ...TYPOGRAPHY.labelLg, color: ctx.T.onSurface }}>Export transactions (CSV)</Text></Pressable></View>
       </Glass>
-      <Section ctx={ctx} title="Import transactions (CSV)" />
+
+      <Section ctx={ctx} title="CSV import" />
       <Glass ctx={ctx}>
-        <Text style={[ctx.s.meta, { marginBottom: 8, lineHeight: 16 }]}>Paste a FinSight CSV, review and correct each row, map it to your accounts, then import income, expenses and transfers. Re-imported rows are deduplicated.</Text>
-        <Field ctx={ctx} label="Paste CSV" value={csvText} onChangeText={(value) => { setCsvText(value); setCsvPreview(null); }} multiline placeholder={'date,type,amount,currency,category,description,note\n2026-11-01,expense,12.50,USD,Food,Coffee,'} />
-        <PrimaryButton ctx={ctx} label="Preview CSV" onPress={previewCsv} disabled={!csvText.trim()} />
-        {!!csvPreview && <>
-          <Text style={[ctx.s.meta, { marginTop: 10 }]}>{csvPreview.accepted.length} valid rows · {csvPreview.ignored} rows need CSV correction</Text>
-          <Text style={[ctx.s.meta, { marginTop: 8 }]}>Default source account for rows without an account ID</Text>
-          <Chips ctx={ctx} options={E.accounts.map(accountLabel)} value={E.accounts.find((item) => item.id === csvAccountId) ? accountLabel(E.accounts.find((item) => item.id === csvAccountId)!) : ""} onChange={(label) => setCsvAccountId(E.accounts.find((item) => accountLabel(item) === label)?.id || "")} />
-          {csvPreview.accepted.slice(0, csvVisibleCount).map((row, index) => {
-            const source = E.accounts.find((item) => item.id === row.account_id) || E.accounts.find((item) => item.id === csvAccountId);
-            const target = E.accounts.find((item) => item.id === row.to_account_id);
-            return <View key={`${row.row}-${index}`} style={[ctx.s.cat, { borderTopWidth: 1, borderTopColor: ctx.T.edge, marginTop: 8, paddingTop: 10 }]}>
-              <Text style={ctx.s.title}>CSV row {row.row}</Text>
-              <Text style={[ctx.s.meta, { marginTop: 6, marginBottom: 5 }]}>Type</Text>
-              <Chips ctx={ctx} options={["expense", "income", "transfer"]} value={row.type} onChange={(value) => updateCsvRow(index, { type: value as typeof row.type })} />
-              <Field ctx={ctx} label="Date (YYYY-MM-DD)" value={row.date} onChangeText={(value) => updateCsvRow(index, { date: value })} />
-              <Field ctx={ctx} label="Amount" value={row.amountText ?? String(row.amount)} keyboardType="decimal-pad" onChangeText={(value) => updateCsvRow(index, { amountText: value, amount: Number(value) })} />
-              <Field ctx={ctx} label="Currency" value={row.currency} onChangeText={(value) => updateCsvRow(index, { currency: value.toUpperCase().slice(0, 3) })} />
-              <Field ctx={ctx} label="Category" value={row.category} onChangeText={(value) => updateCsvRow(index, { category: value })} />
-              <Field ctx={ctx} label="Description" value={row.description} onChangeText={(value) => updateCsvRow(index, { description: value })} />
-              <Text style={[ctx.s.meta, { marginTop: 3, marginBottom: 5 }]}>From account</Text>
-              <Chips ctx={ctx} options={E.accounts.map(accountLabel)} value={source ? accountLabel(source) : ""} onChange={(label) => updateCsvRow(index, { account_id: E.accounts.find((item) => accountLabel(item) === label)?.id || "" })} />
-              {row.type === "transfer" && <>
-                <Text style={[ctx.s.meta, { marginTop: 5, marginBottom: 5 }]}>To account</Text>
-                <Chips ctx={ctx} options={E.accounts.filter((account) => account.id !== source?.id).map(accountLabel)} value={target ? accountLabel(target) : ""} onChange={(label) => {
-                  const selected = E.accounts.find((item) => accountLabel(item) === label && item.id !== source?.id);
-                  updateCsvRow(index, { to_account_id: selected?.id || "", to_currency: selected?.currency || "", to_amount: selected?.currency === source?.currency ? row.amount : row.to_amount, exchange_rate: selected?.currency === source?.currency ? 1 : row.exchange_rate });
-                }} />
-                {!!target && target.currency !== source?.currency && <>
-                  <Field ctx={ctx} label={`Received amount (${target.currency})`} value={row.toAmountText ?? String(row.to_amount || "")} keyboardType="decimal-pad" onChangeText={(value) => updateCsvRow(index, { toAmountText: value, to_amount: Number(value) })} />
-                  {!!row.to_amount && <Text style={ctx.s.meta}>Rate: 1 {row.currency} = {(row.to_amount / row.amount).toFixed(6)} {target.currency}</Text>}
-                </>}
-              </>}
-            </View>;
-          })}
-          {csvPreview.accepted.length > csvVisibleCount && <Pressable accessibilityRole="button" style={[ctx.s.ghostBtn, { alignSelf: "center", marginTop: 8 }]} onPress={() => setCsvVisibleCount((count) => count + 20)}><Text style={{ color: ctx.T.link, fontSize: 11, fontWeight: "700" }}>Review 20 more rows</Text></Pressable>}
-          <View style={{ marginTop: 10 }}><PrimaryButton ctx={ctx} label={csvBusy ? "Importing…" : `Import ${csvPreview.accepted.length} valid rows`} onPress={() => { void importCsv(); }} disabled={csvBusy || !E.cloud || !E.accounts.length || !csvPreview.accepted.length} /></View>
-        </>}
+        <Text style={[ctx.s.meta, { marginBottom: 8, lineHeight: 18 }]}>
+          Select a .csv file or paste CSV rows below. Invalid rows stay editable inline before importing.
+        </Text>
+        {Platform.OS === "web" && (
+          <View style={{ marginBottom: 10 }}>
+            <WebInput ref={fileInputRef} type="file" accept=".csv,text/csv" style={{ display: "none" }} onChange={handleWebFilePick} />
+            <Pressable accessibilityRole="button" style={[ctx.s.ghostBtn, { marginTop: 0 }]} onPress={() => fileInputRef.current?.click()}>
+              <Upload size={15} color={ctx.T.link} />
+              <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onSurface }}>{csvFileName ? `Selected: ${csvFileName}` : "Choose .csv file"}</Text>
+            </Pressable>
+          </View>
+        )}
+        <Field ctx={ctx} label="CSV file name (optional)" value={csvFileName} onChangeText={setCsvFileName} placeholder="statement-dec.csv" />
+        <Field ctx={ctx} label="Paste CSV" value={csvText} onChangeText={(value) => { setCsvText(value); setCsvRows(null); }} multiline placeholder={'date,type,amount,currency,category,description,note\n2026-12-19,expense,420,INR,Food & Dining,Blue Tokai,'} />
+        <PrimaryButton ctx={ctx} label="Preview CSV" onPress={() => previewCsv()} disabled={!csvText.trim()} />
+
+        {!!csvRows && (
+          <>
+            <Text style={[ctx.s.meta, { marginTop: 10 }]}>
+              {validRows.length} valid rows · {invalidCount} need correction
+            </Text>
+            <Text style={[ctx.s.meta, { marginTop: 8 }]}>Default source account for rows without an account_id</Text>
+            <Chips ctx={ctx} options={E.accounts.map(accountLabel)} value={E.accounts.find((item) => item.id === csvAccountId) ? accountLabel(E.accounts.find((item) => item.id === csvAccountId)!) : ""} onChange={(label) => setCsvAccountId(E.accounts.find((item) => accountLabel(item) === label)?.id || "")} />
+            {csvRows.slice(0, csvVisibleCount).map((row, index) => {
+              const valid = isRowValid(row);
+              const source = E.accounts.find((item) => item.id === row.account_id) || E.accounts.find((item) => item.id === csvAccountId);
+              const target = E.accounts.find((item) => item.id === row.to_account_id);
+              return (
+                <View key={`${row.row}-${index}`} style={[ctx.s.cat, { borderTopWidth: 1, borderTopColor: ctx.T.divider, marginTop: 8, paddingTop: 10 }]}>
+                  <View style={ctx.s.herotop}>
+                    <Text style={ctx.s.title}>CSV row {row.row}</Text>
+                    <Badge ctx={ctx} label={valid ? "Ready" : "Fix row"} tone={valid ? "primary" : "error"} />
+                  </View>
+                  <Chips ctx={ctx} options={["expense", "income", "transfer"]} value={row.type} onChange={(value) => updateCsvRow(index, { type: value })} />
+                  <DateField ctx={ctx} label="Date" value={row.date} onChangeText={(value) => updateCsvRow(index, { date: value })} />
+                  <Field ctx={ctx} label="Amount" value={row.amountText} keyboardType="decimal-pad" onChangeText={(value) => updateCsvRow(index, { amountText: value, amount: Number(value) })} />
+                  <Field ctx={ctx} label="Currency" value={row.currency} onChangeText={(value) => updateCsvRow(index, { currency: value.toUpperCase().slice(0, 3) })} />
+                  <Field ctx={ctx} label="Category" value={row.category} onChangeText={(value) => updateCsvRow(index, { category: value })} />
+                  <Field ctx={ctx} label="Description" value={row.description} onChangeText={(value) => updateCsvRow(index, { description: value })} />
+                  <Text style={[ctx.s.meta, { marginBottom: 4 }]}>From account</Text>
+                  <Chips ctx={ctx} options={E.accounts.map(accountLabel)} value={source ? accountLabel(source) : ""} onChange={(label) => updateCsvRow(index, { account_id: E.accounts.find((item) => accountLabel(item) === label)?.id || "" })} />
+                  {row.type === "transfer" && (
+                    <>
+                      <Text style={[ctx.s.meta, { marginTop: 4, marginBottom: 4 }]}>To account</Text>
+                      <Chips ctx={ctx} options={E.accounts.filter((account) => account.id !== source?.id).map(accountLabel)} value={target ? accountLabel(target) : ""} onChange={(label) => {
+                        const selected = E.accounts.find((item) => accountLabel(item) === label && item.id !== source?.id);
+                        updateCsvRow(index, { to_account_id: selected?.id || "", to_currency: selected?.currency || "", to_amount: selected?.currency === source?.currency ? row.amount : row.to_amount, exchange_rate: selected?.currency === source?.currency ? 1 : row.exchange_rate });
+                      }} />
+                      {!!target && target.currency !== source?.currency && (
+                        <>
+                          <Field ctx={ctx} label={`Received amount (${target.currency})`} value={row.toAmountText} keyboardType="decimal-pad" onChangeText={(value) => updateCsvRow(index, { toAmountText: value, to_amount: Number(value) })} />
+                          {!!row.to_amount && <Text style={ctx.s.meta}>Rate: 1 {row.currency} = {(row.to_amount / row.amount).toFixed(6)} {target.currency}</Text>}
+                        </>
+                      )}
+                    </>
+                  )}
+                </View>
+              );
+            })}
+            {csvRows.length > csvVisibleCount && (
+              <Pressable accessibilityRole="button" style={[ctx.s.ghostBtn, { marginTop: 8 }]} onPress={() => setCsvVisibleCount((count) => count + 20)}>
+                <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.link }}>Review 20 more rows</Text>
+              </Pressable>
+            )}
+            <View style={{ marginTop: 10 }}>
+              <PrimaryButton ctx={ctx} label={csvBusy ? "Importing…" : `Import ${validRows.length} valid rows`} onPress={() => { void importCsv(); }} disabled={csvBusy || !E.cloud || !E.accounts.length || !validRows.length} />
+            </View>
+          </>
+        )}
         {!!csvStatus && <Text accessibilityLiveRegion="polite" style={[ctx.s.help, { marginTop: 8 }]}>{csvStatus}</Text>}
       </Glass>
+
       <Section ctx={ctx} title="Recent import history" right={`${E.importBatches.length}`} />
       <Glass ctx={ctx} style={ctx.s.card}>
-        {E.importBatches.slice(0, 10).map((batch) => <View key={batch.id}>
-          <Row ctx={ctx} title={`${batch.source.toUpperCase()} import`} sub={`${ctx.fmtDate(batch.created_at.slice(0, 10))} · ${batch.rows_total} rows · ${batch.duplicate_count} duplicates · ${batch.failed_count} failed`} amount={`${batch.imported_count} added`} />
-          {!!batch.errors?.length && <Text style={[ctx.s.help, { marginTop: -3, marginBottom: 8 }]}>First issue: {batch.errors[0]?.error || "Review failed rows and re-import."}</Text>}
-        </View>)}
+        {E.importBatches.slice(0, 10).map((batch) => {
+          const expanded = expandedBatchId === batch.id;
+          return (
+            <View key={batch.id} style={ctx.s.cat}>
+              <Row
+                ctx={ctx}
+                title={batch.file_name || `${batch.source.toUpperCase()} import`}
+                sub={`${ctx.fmtDate(batch.created_at.slice(0, 10))} · ${batch.rows_total} rows · ${batch.duplicate_count} dupes · ${batch.failed_count} failed`}
+                amount={`${batch.imported_count} added`}
+                right={batch.errors?.length ? <Badge ctx={ctx} label={expanded ? "Hide" : `${batch.errors.length} err`} tone="error" /> : <Badge ctx={ctx} label="Verified" tone="primary" />}
+                onPress={batch.errors?.length ? () => setExpandedBatchId(expanded ? null : batch.id) : undefined}
+              />
+              {expanded && batch.errors?.map((err: any, i: number) => (
+                <Text key={i} style={[ctx.s.meta, { marginTop: 4, color: ctx.T.error }]}>
+                  Row {err.row ?? i + 1}: {err.error || "Import error"}
+                </Text>
+              ))}
+            </View>
+          );
+        })}
         {!E.importBatches.length && <EmptyState ctx={ctx} text="Reviewed CSV and SMS imports will appear here." />}
       </Glass>
-      {!E.cloud && <Text style={ctx.s.help}>Connect to the Supabase backed API before exporting financial data.</Text>}
     </>
   );
 }
 
-// ---------------- Manual exchange rates ----------------
+// ---------------- Manual Exchange Rates (Full CRUD) ----------------
 export function ExchangeRatesScreen({ E, ctx }: ScreenProps) {
-  const currencies = [...new Set([
-    ...CURRENCIES,
-    ...E.accounts.map((account) => account.currency),
-    ...E.tx.map((transaction) => transaction.currency),
-    E.currency,
-  ])].sort();
-  const [fromCurrency, setFromCurrency] = useState(currencies.find((code) => code !== E.currency) || "USD");
+  const currencies = [...new Set([...CURRENCIES, ...E.accounts.map((a) => a.currency), ...E.tx.map((t) => t.currency), E.currency])].sort();
+  const [fromCurrency, setFromCurrency] = useState(currencies.find((c) => c !== E.currency) || "USD");
+  const [toCurrency, setToCurrency] = useState(E.currency);
   const [rate, setRate] = useState("");
   const [effectiveOn, setEffectiveOn] = useState(ctx.iso());
-  return <>
-    <Header ctx={ctx} title="Exchange rates" sub={`Convert different currencies to your reporting currency (${E.currency}).`} />
-    <Glass ctx={ctx} style={ctx.s.note}>
-      <Text style={ctx.s.title}>Add a rate you trust</Text>
-      <Text style={[ctx.s.meta, { marginTop: 5, lineHeight: 16 }]}>Rates are entered by you and applied from their effective date. FinSight does not fetch live rates. For each currency, enter how much 1 unit is worth in {E.currency}.</Text>
-      <View style={{ marginTop: 12 }}>
-        <Text style={[ctx.s.meta, { marginBottom: 5 }]}>Currency to convert</Text>
-        <Chips ctx={ctx} options={[...currencies.filter((code) => code !== E.currency), "Other"]} value={currencies.includes(fromCurrency) ? fromCurrency : "Other"} onChange={(value) => setFromCurrency(value === "Other" ? "XXX" : value)} />
-        {!currencies.includes(fromCurrency) && <Field ctx={ctx} label="Other currency (ISO code)" value={fromCurrency} onChangeText={(value) => setFromCurrency(value.toUpperCase().slice(0, 3))} />}
-        <Text style={[ctx.s.meta, { marginTop: 8, marginBottom: 5 }]}>1 {fromCurrency} equals {E.currency}</Text>
-        <AmountField ctx={ctx} symbol={E.currency} value={rate} onChangeText={setRate} />
-        <Field ctx={ctx} label="Effective from (YYYY-MM-DD)" value={effectiveOn} onChangeText={setEffectiveOn} />
-        <PrimaryButton ctx={ctx} label="Save exchange rate" onPress={() => E.saveExchangeRate({ from_currency: fromCurrency, to_currency: E.currency, rate: Number(rate), effective_on: effectiveOn })} disabled={!/^[A-Z]{3}$/.test(fromCurrency) || fromCurrency === E.currency || !(Number(rate) > 0) || !isValidIsoDate(effectiveOn)} />
-      </View>
-    </Glass>
-    <Section ctx={ctx} title="Saved rates" right={`${E.exchangeRates.length}`} />
-    <Glass ctx={ctx} style={ctx.s.card}>
-      {[...E.exchangeRates].sort((a, b) => b.effective_on.localeCompare(a.effective_on)).map((item) => <Row key={item.id} ctx={ctx} title={`1 ${item.from_currency} = ${item.rate} ${item.to_currency}`} sub={`Effective ${ctx.fmtDate(item.effective_on)}`} amount="" />)}
-      {!E.exchangeRates.length && <EmptyState ctx={ctx} text="No rates saved. Different currency amounts remain separate until you add a conversion rate." />}
-    </Glass>
-    {E.convertedBalanceTotal !== null && <Text style={ctx.s.help}>All current account balances convert to {ctx.money(E.convertedBalanceTotal, E.currency)} using the latest rates effective today.</Text>}
-  </>;
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  const startEdit = (item: (typeof E.exchangeRates)[number]) => {
+    setEditingId(item.id);
+    setFromCurrency(item.from_currency);
+    setToCurrency(item.to_currency);
+    setRate(String(item.rate));
+    setEffectiveOn(item.effective_on);
+  };
+
+  const clear = () => {
+    setEditingId(null);
+    setRate("");
+    setEffectiveOn(ctx.iso());
+  };
+
+  const submit = async () => {
+    const payload = { from_currency: fromCurrency, to_currency: toCurrency, rate: Number(rate), effective_on: effectiveOn };
+    const ok = editingId ? await E.editExchangeRate(editingId, payload) : await E.saveExchangeRate(payload);
+    if (ok) clear();
+  };
+
+  return (
+    <>
+      <Header ctx={ctx} title="Exchange rates" sub="Convert multi-currency accounts and transactions using rates you enter." />
+      <Glass ctx={ctx} style={ctx.s.note}>
+        <Text style={ctx.s.title}>{editingId ? "Edit exchange rate" : "Add a rate you trust"}</Text>
+        <Text style={[ctx.s.meta, { marginTop: 4, lineHeight: 18 }]}>Rates apply from their effective date. FinSight never fetches unverified rates silently.</Text>
+        <View style={{ marginTop: 12 }}>
+          <Text style={[ctx.s.meta, { marginBottom: 4 }]}>From currency</Text>
+          <Chips ctx={ctx} options={[...currencies, "Other"]} value={currencies.includes(fromCurrency) ? fromCurrency : "Other"} onChange={(v) => setFromCurrency(v === "Other" ? "" : v)} />
+          {!currencies.includes(fromCurrency) && <Field ctx={ctx} label="From ISO code" value={fromCurrency} onChangeText={(v) => setFromCurrency(v.toUpperCase().slice(0, 3))} placeholder="CAD" />}
+          <Text style={[ctx.s.meta, { marginBottom: 4 }]}>To currency</Text>
+          <Chips ctx={ctx} options={[...currencies, "Other"]} value={currencies.includes(toCurrency) ? toCurrency : "Other"} onChange={(v) => setToCurrency(v === "Other" ? "" : v)} />
+          {!currencies.includes(toCurrency) && <Field ctx={ctx} label="To ISO code" value={toCurrency} onChangeText={(v) => setToCurrency(v.toUpperCase().slice(0, 3))} placeholder="INR" />}
+          <Text style={[ctx.s.meta, { marginTop: 4, marginBottom: 4 }]}>1 {fromCurrency || "FROM"} equals ({toCurrency || "TO"})</Text>
+          <AmountField ctx={ctx} symbol={toCurrency || "TO"} value={rate} onChangeText={setRate} />
+          <DateField ctx={ctx} label="Effective from" value={effectiveOn} onChangeText={setEffectiveOn} />
+          <PrimaryButton
+            ctx={ctx}
+            label={editingId ? "Update exchange rate" : "Save exchange rate"}
+            onPress={() => { void submit(); }}
+            disabled={!/^[A-Z]{3}$/.test(fromCurrency) || !/^[A-Z]{3}$/.test(toCurrency) || fromCurrency === toCurrency || !(Number(rate) > 0) || !isValidIsoDate(effectiveOn)}
+          />
+          {!!editingId && <Pressable onPress={clear}><Text style={ctx.s.authLink}>Cancel editing</Text></Pressable>}
+        </View>
+      </Glass>
+
+      <Section ctx={ctx} title="Saved rates" right={`${E.exchangeRates.length}`} />
+      <Glass ctx={ctx} style={ctx.s.card}>
+        {[...E.exchangeRates].sort((a, b) => b.effective_on.localeCompare(a.effective_on)).map((item) => (
+          <View key={item.id} style={ctx.s.row}>
+            <View style={ctx.s.rowIcon}><Globe size={16} color={ctx.T.onPrimaryContainer} /></View>
+            <View style={{ flex: 1 }}>
+              <Text style={ctx.s.title}>1 {item.from_currency} = {item.rate} {item.to_currency}</Text>
+              <Text style={ctx.s.meta}>Effective {ctx.fmtDate(item.effective_on)}</Text>
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Edit exchange rate" onPress={() => startEdit(item)} style={{ padding: 6 }}>
+              <Pencil size={15} color={ctx.T.onSurfaceVariant} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Delete exchange rate"
+              onPress={() => E.openConfirm("Delete rate?", `Remove 1 ${item.from_currency} = ${item.rate} ${item.to_currency}?`, [
+                { label: "Delete", tone: "danger", onPress: () => E.deleteExchangeRate(item.id) },
+                { label: "Cancel", tone: "neutral", onPress: () => {} },
+              ])}
+              style={{ padding: 6 }}
+            >
+              <Trash2 size={15} color={ctx.T.error} />
+            </Pressable>
+          </View>
+        ))}
+        {!E.exchangeRates.length && <EmptyState ctx={ctx} text="No rates saved. Different currency amounts stay grouped separately." />}
+      </Glass>
+      {E.convertedBalanceTotal !== null && <Text style={ctx.s.help}>All current account balances convert to {ctx.money(E.convertedBalanceTotal, E.currency)} using the latest rates.</Text>}
+    </>
+  );
 }
 
 // ---------------- Reports ----------------
@@ -542,37 +846,49 @@ export function ReportsScreen({ E, ctx }: ScreenProps) {
     : net < 0
       ? `Recorded spending is ${ctx.money(Math.abs(net), E.currency)} above recorded income. ${topCategory ? `${topCategory[0]} is the largest category at ${ctx.money(topCategory[1], E.currency)}.` : "Review your categories and transactions for this month."}`
       : E.budgetAlerts.some((item) => item.over && item.currency === E.currency)
-        ? `At least one ${E.currency} category budget is over its limit. Review the budget amounts before adding discretionary spending.`
+        ? `At least one ${E.currency} category budget is over its limit. Review budgets before adding discretionary spending.`
         : topCategory
-          ? `${topCategory[0]} is your largest recorded category at ${ctx.money(topCategory[1], E.currency)}. Your current net cash flow is ${ctx.money(net, E.currency)}.`
-          : `Your recorded income exceeds spending by ${ctx.money(net, E.currency)}. Add budgets to make a more specific plan.`;
+          ? `${topCategory[0]} is your largest category at ${ctx.money(topCategory[1], E.currency)}. Net cash flow is ${ctx.money(net, E.currency)}.`
+          : `Recorded income exceeds spending by ${ctx.money(net, E.currency)}. Add category budgets for sharper tracking.`;
+
   return (
     <>
       <Header ctx={ctx} title="Reports" sub="Cash-flow insight for this month." />
       <View style={ctx.s.stats}>
-        <Glass ctx={ctx} style={ctx.s.stat}><Text style={ctx.s.meta}>Income</Text><Text style={[ctx.s.statValue, { color: ctx.T.link, fontSize: 14 }]}>{ctx.money(E.income)}</Text></Glass>
-        <Glass ctx={ctx} style={ctx.s.stat}><Text style={ctx.s.meta}>Expenses</Text><Text style={[ctx.s.statValue, { color: ctx.T.text, fontSize: 14 }]}>{ctx.money(E.spent)}</Text></Glass>
-        <Glass ctx={ctx} style={ctx.s.stat}><Text style={ctx.s.meta}>Net flow</Text><Text style={[ctx.s.statValue, { color: net >= 0 ? ctx.T.link : ctx.T.text, fontSize: 14 }]}>{ctx.money(net)}</Text></Glass>
+        <Glass ctx={ctx} style={ctx.s.stat}><Text style={ctx.s.meta}>Income</Text><Text style={[ctx.s.statValue, { color: ctx.T.link }]}>{ctx.money(E.income)}</Text></Glass>
+        <Glass ctx={ctx} style={ctx.s.stat}><Text style={ctx.s.meta}>Expenses</Text><Text style={[ctx.s.statValue, { color: ctx.T.onSurface }]}>{ctx.money(E.spent)}</Text></Glass>
+        <Glass ctx={ctx} style={[ctx.s.stat, { backgroundColor: ctx.T.primary, borderColor: ctx.T.primary }]} contentStyle={{ backgroundColor: "transparent" }}>
+          <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>Net flow</Text>
+          <Text style={[ctx.s.statValue, { color: ctx.T.heroText }]}>{ctx.money(net)}</Text>
+        </Glass>
       </View>
+
       <Glass ctx={ctx} style={ctx.s.note}>
-        <Text style={ctx.s.meta}>Savings rate</Text>
-        <Text style={ctx.s.statBig}>{rate}%</Text>
-        <Bar ctx={ctx} value={Math.max(0, rate)} color={ctx.T.emerald} />
-        <Text style={[ctx.s.help, { marginTop: 8 }]}>Recurring bills consume another {ctx.money(Math.round(E.monthlyBills))}/mo before goals start.</Text>
-        {spendingChange !== null && <Text style={[ctx.s.help, { marginTop: 7 }]}>Spending is {Math.abs(spendingChange)}% {spendingChange > 0 ? "higher" : spendingChange < 0 ? "lower" : "unchanged"} than last month ({ctx.money(previousSpend, E.currency)}). {previousSpendRates.length && previousSpendRates.every((item) => item.rate !== null) ? "Both periods use saved rates." : "This comparison includes only reporting-currency transactions because a rate is missing."}</Text>}
-        {!!E.convertedMonthSummary && <Text style={[ctx.s.help, { marginTop: 7 }]}>Across currencies, recorded expenses total {ctx.money(E.convertedMonthSummary.spent, E.currency)} and recorded income totals {ctx.money(E.convertedMonthSummary.income, E.currency)} using saved rates.</Text>}
+        <View style={ctx.s.herotop}>
+          <Text style={ctx.s.title}>Savings rate</Text>
+          <Text style={{ ...TYPOGRAPHY.monoMd, color: ctx.T.link }}>{rate}%</Text>
+        </View>
+        <Bar ctx={ctx} value={Math.max(0, rate)} color={ctx.T.primary} />
+        <Text style={[ctx.s.help, { marginTop: 8 }]}>Recurring bills use {ctx.money(Math.round(E.monthlyBills))}/mo before goals start.</Text>
+        {spendingChange !== null && (
+          <Text style={[ctx.s.help, { marginTop: 6 }]}>
+            Spending is {Math.abs(spendingChange)}% {spendingChange > 0 ? "higher" : spendingChange < 0 ? "lower" : "unchanged"} than last month ({ctx.money(previousSpend, E.currency)}).
+          </Text>
+        )}
       </Glass>
+
       <Section ctx={ctx} title="Guidance from your records" />
-      <Glass ctx={ctx} style={ctx.s.note}>
-        <Text style={[ctx.s.meta, { lineHeight: 17 }]}>{guidance}</Text>
-        <Text style={[ctx.s.help, { marginTop: 7 }]}>This is a summary of the transactions, bills and budgets you entered. It does not include unrecorded accounts or future income.</Text>
+      <Glass ctx={ctx} tone="primaryContainer">
+        <Text style={[ctx.s.meta, { lineHeight: 19, color: ctx.T.onPrimaryContainer }]}>{guidance}</Text>
+        <Text style={[ctx.s.help, { marginTop: 6, color: ctx.T.onPrimaryContainer }]}>Summary of recorded transactions, bills, and budgets only.</Text>
       </Glass>
+
       <Section ctx={ctx} title="Spending by category" />
       <Glass ctx={ctx} style={ctx.s.card}>
         {E.catTotals.length ? E.catTotals.map(([c, v], i) => (
           <View key={c} style={ctx.s.cat}>
             <View style={ctx.s.herotop}><Text style={ctx.s.title}>{c}</Text><Text style={ctx.s.value}>{ctx.money(v)}</Text></View>
-            <Bar ctx={ctx} value={E.categoryCurrencySpent ? (v / E.categoryCurrencySpent) * 100 : 0} color={i % 2 === 0 ? ctx.T.emerald : ctx.T.text} />
+            <Bar ctx={ctx} value={E.categoryCurrencySpent ? (v / E.categoryCurrencySpent) * 100 : 0} color={i % 2 === 0 ? ctx.T.primary : ctx.T.onSurface} />
           </View>
         )) : <EmptyState ctx={ctx} text="No expenses recorded this month." />}
       </Glass>
@@ -580,97 +896,260 @@ export function ReportsScreen({ E, ctx }: ScreenProps) {
   );
 }
 
-// ---------------- Budgets ----------------
+// ---------------- Budgets / Spending Pace (Month switcher, Edit/Delete, Drill-down) ----------------
 export function BudgetsScreen({ E, ctx }: ScreenProps) {
   const [category, setCategory] = useState("Food & Dining");
   const [amount, setAmount] = useState("");
   const [budgetCurrency, setBudgetCurrency] = useState(E.currency);
   const [period, setPeriod] = useState(`${localIsoDate().slice(0, 7)}-01`);
   const [rollover, setRollover] = useState("No rollover");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [drillBudgetId, setDrillBudgetId] = useState<string | null>(null);
+
+  const shiftMonth = (delta: number) => {
+    const d = new Date(`${period}T12:00:00`);
+    d.setMonth(d.getMonth() + delta);
+    setPeriod(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`);
+  };
+
   const start = new Date(`${period}T12:00:00`);
   const nextMonth = new Date(start.getFullYear(), start.getMonth() + 1, 1);
   const end = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, "0")}-01`;
-  const categories = [...new Set([...E.tx.map((t) => t.category), "Food & Dining", "Transport", "Bills", "Other"])];
+  const categories = [...new Set([
+    ...E.categories.filter((c) => c.type === "expense").map((c) => c.name),
+    ...E.tx.map((t) => t.category),
+    "Food & Dining", "Transport", "Bills & Utilities", "Groceries", "Other",
+  ])];
+
   const rows = E.budgets.filter((b) => b.period_start === period).map((budget) => {
-    const transactionSpend = E.tx.filter((t) => t.kind === "expense" && t.category === budget.category && t.currency === budget.currency && t.date >= period && t.date < end).reduce((sum, t) => sum + t.amount, 0);
-    const unpaidExpenseSpend = E.billPayments ? Object.entries(E.billPayments).reduce((sum, [billId, payments]) => {
+    const matchingTx = E.tx.filter((t) => t.kind === "expense" && t.category === budget.category && t.currency === budget.currency && t.date >= period && t.date < end);
+    const transactionSpend = matchingTx.reduce((sum, t) => sum + t.amount, 0);
+    const matchingBillPayments: Array<{ id: string; billName: string; amount: number; date: string }> = [];
+    Object.entries(E.billPayments).forEach(([billId, payments]) => {
       const bill = E.bills.find((item) => item.id === billId);
-      if (!bill || bill.category !== budget.category || bill.currency !== budget.currency) return sum;
-      return sum + payments.filter((payment) => !payment.transactionId && payment.date >= period && payment.date < end).reduce((subtotal, payment) => subtotal + payment.amount, 0);
-    }, 0) : 0;
-    return { ...budget, spent: transactionSpend + unpaidExpenseSpend };
+      if (!bill || bill.category !== budget.category || bill.currency !== budget.currency) return;
+      payments.filter((payment) => !payment.transactionId && payment.date >= period && payment.date < end).forEach((p) => {
+        matchingBillPayments.push({ id: p.id, billName: bill.name, amount: p.amount, date: p.date });
+      });
+    });
+    const unpaidExpenseSpend = matchingBillPayments.reduce((s, p) => s + p.amount, 0);
+    return { ...budget, spent: transactionSpend + unpaidExpenseSpend, matchingTx, matchingBillPayments };
   });
+
+  const drillBudget = rows.find((r) => r.id === drillBudgetId) || null;
   const currencyTotals = E.monthCurrencyTotals || [];
   const spentPct = E.income ? (E.spent / E.income) * 100 : 0;
   const net = E.income - E.spent;
+
+  const saveOrUpdate = async () => {
+    if (editingId) {
+      const ok = await E.editBudget(editingId, { amount: Number(amount), rollover_enabled: rollover === "Rollover" });
+      if (ok) { setEditingId(null); setAmount(""); }
+    } else {
+      const ok = await E.saveBudget({ category, period_start: period, amount: Number(amount), currency: budgetCurrency, rollover_enabled: rollover === "Rollover" });
+      if (ok) setAmount("");
+    }
+  };
+
   return (
     <>
-      <Header ctx={ctx} title="Budgets & spending" sub="Set monthly limits per category and currency." />
-      <Glass ctx={ctx} style={ctx.s.note}>
+      <Header ctx={ctx} title="Spending pace" sub="Monthly category budgets with optional rollover." />
+      <Glass ctx={ctx} style={{ backgroundColor: ctx.T.primary, borderColor: ctx.T.primary }} contentStyle={{ backgroundColor: "transparent" }}>
         <View style={ctx.s.herotop}>
-          <Text style={ctx.s.meta}>Spending vs income</Text>
-          {E.income > 0 && <Badge ctx={ctx} label={`${Math.round(spentPct)}% of income`} color={net >= 0 ? ctx.T.emerald : ctx.T.text} />}
+          <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>Spent vs income · {E.currency}</Text>
+          {E.income > 0 && <Badge ctx={ctx} label={`${Math.round(spentPct)}%`} tone="primary" />}
         </View>
-        <Text style={ctx.s.statBig}>{ctx.money(E.spent, E.currency)} <Text style={ctx.s.meta}>spent in {E.currency}</Text></Text>
-        <Bar ctx={ctx} value={spentPct} color={net >= 0 ? ctx.T.emerald : ctx.T.text} />
-        <Text style={[ctx.s.help, { marginTop: 8 }]}>{E.income > 0 ? `${ctx.money(net, E.currency)} net cash flow from ${ctx.money(E.income, E.currency)} income.` : "Record income to compare spending against it."}</Text>
-        {currencyTotals.filter((x) => x.currency !== E.currency).map((x) => <Text key={x.currency} style={[ctx.s.meta, { marginTop: 5 }]}>{x.currency}: {ctx.money(x.spent, x.currency)} spent · {ctx.money(x.income, x.currency)} income</Text>)}
+        <Text style={[ctx.s.big, { color: ctx.T.heroText }]}>{ctx.money(E.spent, E.currency)} <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>/ {ctx.money(E.income, E.currency)}</Text></Text>
+        <View style={[ctx.s.bar, { backgroundColor: "rgba(255,255,255,0.24)" }]}>
+          <View style={{ width: `${Math.min(100, spentPct)}%` as any, height: "100%", backgroundColor: "#FFFFFF", borderRadius: 999 }} />
+        </View>
+        <Text style={[ctx.s.meta, { marginTop: 8, color: ctx.T.heroMuted }]}>
+          {E.income > 0 ? `${ctx.money(net, E.currency)} net cash flow this month.` : "Add monthly income in Settings to track income percentage."}
+        </Text>
+        {currencyTotals.filter((x) => x.currency !== E.currency).map((x) => (
+          <Text key={x.currency} style={[ctx.s.meta, { marginTop: 4, color: ctx.T.heroText }]}>{x.currency}: {ctx.money(x.spent, x.currency)} spent · {ctx.money(x.income, x.currency)} income</Text>
+        ))}
       </Glass>
-      <Section ctx={ctx} title="Monthly category budgets" />
+
+      {/* Month Switcher */}
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 14, padding: 8, borderRadius: RADII.full, backgroundColor: ctx.T.surfaceContainerLow, borderWidth: 1, borderColor: ctx.T.outlineVariant }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Previous month" onPress={() => shiftMonth(-1)} style={{ padding: 8 }}>
+          <ChevronLeft size={18} color={ctx.T.onSurface} />
+        </Pressable>
+        <Text style={[TYPOGRAPHY.monoMd, { color: ctx.T.onSurface }]}>{period.slice(0, 7)}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Next month" onPress={() => shiftMonth(1)} style={{ padding: 8 }}>
+          <ChevronRight size={18} color={ctx.T.onSurface} />
+        </Pressable>
+      </View>
+
+      <Section ctx={ctx} title={editingId ? "Edit monthly budget" : "Set monthly budget"} />
       <Glass ctx={ctx} style={ctx.s.card}>
-        <Field ctx={ctx} label="Month (first day, YYYY-MM-01)" value={period} onChangeText={setPeriod} placeholder="2026-11-01" />
-        <Text style={[ctx.s.meta, { marginBottom: 5 }]}>Category</Text>
-        <Chips ctx={ctx} options={categories.slice(0, 12)} value={category} onChange={setCategory} />
+        {!editingId && (
+          <>
+            <Text style={[ctx.s.meta, { marginTop: 6, marginBottom: 4 }]}>Category</Text>
+            <Chips ctx={ctx} options={categories.slice(0, 12)} value={category} onChange={setCategory} />
+          </>
+        )}
         <AmountField ctx={ctx} symbol={budgetCurrency} value={amount} onChangeText={setAmount} />
-        <Field ctx={ctx} label="Budget currency (ISO code)" value={budgetCurrency} onChangeText={(value) => setBudgetCurrency(value.toUpperCase().slice(0, 3))} />
-        <Text style={[ctx.s.meta, { marginBottom: 5 }]}>Unused / overspent amount</Text>
+        {!editingId && <Field ctx={ctx} label="Budget currency (ISO code)" value={budgetCurrency} onChangeText={(value) => setBudgetCurrency(value.toUpperCase().slice(0, 3))} />}
+        <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Unused / overspent amount</Text>
         <Chips ctx={ctx} options={["No rollover", "Rollover"]} value={rollover} onChange={setRollover} />
-        <PrimaryButton ctx={ctx} label="Save monthly budget" onPress={() => E.saveBudget({ category, period_start: period, amount: Number(amount), currency: budgetCurrency, rollover_enabled: rollover === "Rollover" })} disabled={!category || !/^\d{4}-\d{2}-01$/.test(period) || !(Number(amount) > 0) || !/^[A-Z]{3}$/.test(budgetCurrency)} />
+        <View style={{ paddingBottom: 8 }}>
+          <PrimaryButton ctx={ctx} label={editingId ? "Update budget" : "Save monthly budget"} onPress={() => { void saveOrUpdate(); }} disabled={!category || !/^\d{4}-\d{2}-01$/.test(period) || !(Number(amount) > 0) || !/^[A-Z]{3}$/.test(budgetCurrency)} />
+          {editingId && <Pressable onPress={() => { setEditingId(null); setAmount(""); }}><Text style={ctx.s.authLink}>Cancel editing</Text></Pressable>}
+        </View>
       </Glass>
-      <Section ctx={ctx} title={`Budgets for ${period.slice(0, 7)}`} />
+
+      <Section ctx={ctx} title={`Active budgets · ${period.slice(0, 7)}`} />
       <Glass ctx={ctx} style={ctx.s.card}>
         {rows.map((budget) => {
           const available = budget.amount + budget.carry_in;
           const remaining = available - budget.spent;
-          const percent = available > 0 ? budget.spent / available * 100 : 0;
-          return <View key={budget.id} style={ctx.s.cat}>
-            <View style={ctx.s.herotop}><Text style={ctx.s.title}>{budget.category}</Text><Text style={ctx.s.value}>{ctx.money(remaining, budget.currency)} left</Text></View>
-            <Text style={ctx.s.meta}>{ctx.money(budget.spent, budget.currency)} spent of {ctx.money(available, budget.currency)} · {budget.rollover_enabled ? "rollover on" : "no rollover"}</Text>
-            <Bar ctx={ctx} value={available > 0 ? (budget.spent / available) * 100 : 0} color={remaining >= 0 ? ctx.T.emerald : ctx.T.text} />
-            {percent >= 80 && <Text style={[ctx.s.meta, { marginTop: 5, color: ctx.T.text }]}>{remaining < 0 ? `Over by ${ctx.money(Math.abs(remaining), budget.currency)} · ${Math.round(percent)}% used` : `${Math.round(percent)}% used · ${ctx.money(remaining, budget.currency)} remains`}</Text>}
-          </View>;
+          const percent = available > 0 ? (budget.spent / available) * 100 : 0;
+          return (
+            <View key={budget.id} style={ctx.s.cat}>
+              <Pressable accessibilityRole="button" onPress={() => setDrillBudgetId(budget.id)}>
+                <View style={ctx.s.herotop}>
+                  <Text style={ctx.s.title}>{budget.category}</Text>
+                  <Badge ctx={ctx} label={`${Math.round(percent)}%${percent >= 80 ? " · Alert" : ""}`} tone={remaining < 0 ? "error" : percent >= 80 ? "warning" : "primary"} />
+                </View>
+                <Bar ctx={ctx} value={percent} color={remaining >= 0 ? ctx.T.primary : ctx.T.error} />
+                <View style={[ctx.s.herotop, { marginTop: 6 }]}>
+                  <Text style={[ctx.s.meta, { fontFamily: FONT_FAMILY.mono }]}>
+                    {ctx.money(budget.spent, budget.currency)} / {ctx.money(available, budget.currency)} · {budget.rollover_enabled ? "rollover" : "no rollover"}
+                  </Text>
+                  <Text style={ctx.s.link}>Drill down</Text>
+                </View>
+              </Pressable>
+              <View style={{ flexDirection: "row", gap: 10, marginTop: 8 }}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => { setEditingId(budget.id); setCategory(budget.category); setAmount(String(budget.amount)); setBudgetCurrency(budget.currency); setRollover(budget.rollover_enabled ? "Rollover" : "No rollover"); }}
+                >
+                  <Text style={ctx.s.link}>Edit</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => E.openConfirm("Delete budget?", `Remove ${budget.category} budget for ${period.slice(0, 7)}?`, [
+                    { label: "Delete", tone: "danger", onPress: () => E.deleteBudget(budget.id) },
+                    { label: "Cancel", tone: "neutral", onPress: () => {} },
+                  ])}
+                >
+                  <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.error }}>Delete</Text>
+                </Pressable>
+              </View>
+            </View>
+          );
         })}
         {!rows.length && <EmptyState ctx={ctx} text="No budgets for this month yet. Add one above." />}
       </Glass>
-      <Section ctx={ctx} title="Recorded expenses by category" />
-      <Glass ctx={ctx} style={ctx.s.card}>
-        {E.catTotals.map(([category, amount]) => <Row key={category} ctx={ctx} title={category} sub="This month" amount={ctx.money(amount)} />)}
-        {!E.catTotals.length && <EmptyState ctx={ctx} text="No expenses recorded this month." />}
-      </Glass>
-      <Text style={ctx.s.help}>Budgets only compare records in the same currency. Transactions in other currencies are listed separately until an exchange rate is recorded.</Text>
+
+      {/* Budget Drill-Down Modal */}
+      {!!drillBudget && (
+        <AdaptiveDialog
+          visible={Boolean(drillBudget)}
+          onClose={() => setDrillBudgetId(null)}
+          title={`${drillBudget.category} · ${period.slice(0, 7)}`}
+          subtitle={`${ctx.money(drillBudget.spent, drillBudget.currency)} spent of ${ctx.money(drillBudget.amount + drillBudget.carry_in, drillBudget.currency)}`}
+          ctx={ctx}
+        >
+          {drillBudget.matchingTx.map((t) => (
+            <Row key={t.id} ctx={ctx} title={t.title} sub={ctx.fmtDate(t.date)} amount={ctx.money(t.amount, t.currency)} onPress={() => { setDrillBudgetId(null); E.setSelected(t); E.setSubpage("Transaction detail"); }} />
+          ))}
+          {drillBudget.matchingBillPayments.map((bp) => (
+            <Row key={bp.id} ctx={ctx} title={`${bp.billName} (unlinked bill)`} sub={ctx.fmtDate(bp.date)} amount={ctx.money(bp.amount, drillBudget.currency)} />
+          ))}
+          {!drillBudget.matchingTx.length && !drillBudget.matchingBillPayments.length && (
+            <EmptyState ctx={ctx} text="No recorded expenses or unlinked bill payments for this category and month." />
+          )}
+        </AdaptiveDialog>
+      )}
     </>
   );
 }
 
-// ---------------- Help ----------------
+// ---------------- Help & Live Diagnostics ----------------
 export function HelpScreen({ E, ctx }: ScreenProps) {
+  const [diagBusy, setDiagBusy] = useState(false);
+  const [apiDiag, setApiDiag] = useState<{ ok: boolean; text: string } | null>(null);
+  const [smsDiag, setSmsDiag] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const runDiagnostics = async () => {
+    setDiagBusy(true);
+    try {
+      const h = await rest.apiHealth();
+      setApiDiag({ ok: h.ok, text: `Backend OK (${h.storage}) · ${String(h.time).slice(0, 19)}` });
+    } catch (e: any) {
+      setApiDiag({ ok: false, text: e?.message || "Backend unreachable" });
+    }
+    try {
+      const s = await rest.apiHealthSms();
+      setSmsDiag({ ok: s.ok, text: `SMS parser OK (${s.service})` });
+    } catch (e: any) {
+      setSmsDiag({ ok: false, text: e?.message || "SMS parser unavailable" });
+    }
+    setDiagBusy(false);
+  };
+
   return (
     <>
-      <Header ctx={ctx} title="Help & support" sub="How Finance Copilot thinks." />
-      <Glass ctx={ctx} style={ctx.s.card}>
-        {[
-          ["Due vs Bill", "Due = one-off money between people (both directions, partial payments). Bill = scheduled recurring obligation with payment history."],
-          ["Quick Add", "The floating button on every tab captures Expense, Income, Transfer, Due, Bill, Goal or Investment in seconds."],
-          ["Goal conflict detector", "Open Goal → Analyze. The waterfall funds Essential → Important → Flexible and shows the monthly shortfall plus which goals collide."],
-          ["What-if scenarios", "Simulate extra income, spending cuts or longer deadlines without touching real data."],
-          ["Privacy", "The mobile app talks to the REST backend. The backend verifies your signed session and scopes queries by your user ID; server secrets stay off the device."],
-        ].map(([t, d]) => (
-          <View key={t} style={ctx.s.cat}><Text style={ctx.s.title}>{t}</Text><Text style={[ctx.s.meta, { marginTop: 5, lineHeight: 15 }]}>{d}</Text></View>
-        ))}
+      <Header ctx={ctx} title="Help & support" sub="How Finsight thinks + live system diagnostics." />
+
+      <View style={ctx.s.stats}>
+        <Pressable style={{ flex: 1, minWidth: 140 }} onPress={() => E.setSubpage("Settings")}>
+          <Glass ctx={ctx} style={{ padding: 14, gap: 6 }}>
+            <Settings size={18} color={ctx.T.link} />
+            <Text style={ctx.s.title}>SMS Bridge</Text>
+            <Text style={ctx.s.meta}>Setup & review</Text>
+          </Glass>
+        </Pressable>
+        <Pressable style={{ flex: 1, minWidth: 140 }} onPress={() => E.setSubpage("Export data")}>
+          <Glass ctx={ctx} style={{ padding: 14, gap: 6 }}>
+            <FileText size={18} color={ctx.T.link} />
+            <Text style={ctx.s.title}>CSV Import</Text>
+            <Text style={ctx.s.meta}>Column guide</Text>
+          </Glass>
+        </Pressable>
+      </View>
+
+      <Section ctx={ctx} title="Common questions" />
+      <Accordion ctx={ctx} title="Due vs Bill — what is the difference?" defaultOpen>
+        <Text style={[ctx.s.meta, { lineHeight: 19 }]}>Due tracks one-off lending between people (both directions, partial settlements). Bill tracks scheduled recurring obligations (rent, utilities, subscriptions) with cycle history.</Text>
+      </Accordion>
+      <Accordion ctx={ctx} title="How does Thought Catcher parse entries?">
+        <Text style={[ctx.s.meta, { lineHeight: 19 }]}>It extracts amount, currency, merchant, and entry kind locally on-device and saves your draft automatically until you tap Save.</Text>
+      </Accordion>
+      <Accordion ctx={ctx} title="How does Goal conflict detection work?">
+        <Text style={[ctx.s.meta, { lineHeight: 19 }]}>The waterfall funds Essential goals first, then Important, then Flexible, showing exact monthly shortfalls and projected delays.</Text>
+      </Accordion>
+      <Accordion ctx={ctx} title="Is raw SMS text stored in the database?">
+        <Text style={[ctx.s.meta, { lineHeight: 19 }]}>No. Raw SMS text is cleared immediately after extraction and never written to your ledger.</Text>
+      </Accordion>
+
+      <Section ctx={ctx} title="System diagnostics" />
+      <Glass ctx={ctx}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 10 }}>
+          <View style={ctx.s.rowIcon}><Activity size={17} color={ctx.T.onPrimaryContainer} /></View>
+          <View style={{ flex: 1 }}>
+            <Text style={ctx.s.title}>Backend & SMS Service Health</Text>
+            <Text style={ctx.s.meta}>Verify live connectivity without exposing account numbers or balances.</Text>
+          </View>
+        </View>
+        <PrimaryButton ctx={ctx} label={diagBusy ? "Checking…" : "Run diagnostics"} onPress={() => { void runDiagnostics(); }} disabled={diagBusy || !E.cloud} />
+        {apiDiag && (
+          <Text style={[ctx.s.meta, { marginTop: 10, color: apiDiag.ok ? ctx.T.link : ctx.T.error }]}>
+            • API: {apiDiag.text}
+          </Text>
+        )}
+        {smsDiag && (
+          <Text style={[ctx.s.meta, { marginTop: 4, color: smsDiag.ok ? ctx.T.link : ctx.T.error }]}>
+            • SMS: {smsDiag.text}
+          </Text>
+        )}
       </Glass>
+
       <Glass ctx={ctx} style={ctx.s.note}>
-        <Text style={ctx.s.meta}>Finance Copilot · Expo SDK 51</Text>
-        <Text style={[ctx.s.meta, { marginTop: 4 }]}>Version 1.0.0 · {Platform.OS}</Text>
+        <Text style={ctx.s.meta}>Finsight Glass · Expo SDK 51 · Version 1.0.0 ({Platform.OS})</Text>
       </Glass>
     </>
   );

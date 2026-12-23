@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Alert, Platform, Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 import type { Engine } from "../../lib/engine";
 import { previewRecentSms, type SmsScanResult } from "../../lib/smsImport";
 import * as rest from "../../lib/restClient";
 import type { SmsCandidate, SmsInboxMessage } from "../../lib/restClient";
-import { Chips, Field, PrimaryButton, type Ctx } from "../glass/primitives";
+import { Chips, DateField, Field, PrimaryButton, type Ctx } from "../glass/primitives";
 import { WebSpinner } from "../web/WebSpinner";
 import {
   clearSmsPendingReview,
@@ -17,6 +17,7 @@ import {
   saveSmsLastTimestamp,
   saveSmsPendingReview,
 } from "../../lib/smsBackgroundState";
+import { TYPOGRAPHY } from "../../theme/glass";
 
 export const SMS_CREATE_ACCOUNT = "__create_sms_account__";
 
@@ -72,6 +73,7 @@ export function useSmsImportFlow(E: Engine) {
   const [smsMessage, setSmsMessage] = useState("");
   const [smsCandidates, setSmsCandidates] = useState<ReviewableSmsCandidate[]>([]);
   const [smsScanSummary, setSmsScanSummary] = useState("");
+  const [retryableJobId, setRetryableJobId] = useState<string | null>(null);
   const [olderBeforeTimestamp, setOlderBeforeTimestamp] = useState<number | null>(null);
   const pollAbortRef = useRef<AbortController | null>(null);
   const pendingSummaryRef = useRef<{ jobId: string; scanned: number; duplicates: number; ignored: number; retryable?: number; errors?: string[] } | null>(null);
@@ -92,6 +94,8 @@ export function useSmsImportFlow(E: Engine) {
       retryable: result.retryable,
       errors: result.errors,
     };
+    const isRealUuid = /^[0-9a-f-]{36}$/i.test(jobId);
+    setRetryableJobId(result.retryable && isRealUuid ? jobId : null);
     setOlderBeforeTimestamp(result.hasMore && result.nextBeforeTimestamp ? result.nextBeforeTimestamp : null);
     setSmsCandidates(
       result.candidates.map((candidate) => {
@@ -107,12 +111,12 @@ export function useSmsImportFlow(E: Engine) {
       }),
     );
     const rawInfo = result.scannedRaw && result.scannedRaw > result.scanned ? ` (${result.scannedRaw} inbox checked)` : "";
-    setSmsScanSummary(`${result.scanned} matched${rawInfo} · ${result.duplicates} already imported · ${result.ignored} ignored${result.retryable ? ` · ${result.retryable} need retry` : ""}`);
+    setSmsScanSummary(`${result.scanned} matched${rawInfo} · ${result.duplicates} already imported · ${result.ignored} ignored${result.retryable ? ` · ${result.retryable} routed to retry/review` : ""}`);
     setSmsMessage(
       result.retryable
-        ? `${result.errors?.[0] || "Some messages could not be parsed right now."} Your successful results are saved temporarily; retry the scan shortly for the remaining messages.`
+        ? `${result.errors?.[0] || "Some messages could not be parsed right now."} Tap Retry failed messages or start a new scan.`
         : result.candidates.length
-        ? "Review each account match. A unique last-four match is selected automatically. If no account matches and a suffix is available, a masked account is created on import; without a suffix, choose an existing account."
+        ? "Review each account match. A unique last-four match is selected automatically; missing matches with a suffix create a masked account on import."
         : result.hasMore
         ? "No new transaction candidates in this page. Tap Scan older SMS to check earlier messages."
         : "No new transaction candidates were found.",
@@ -265,6 +269,30 @@ export function useSmsImportFlow(E: Engine) {
   const syncSms = () => runAndroidScan();
   const scanOlderSms = () => (olderBeforeTimestamp ? runAndroidScan(olderBeforeTimestamp) : Promise.resolve());
 
+  const retryFailedJob = async () => {
+    if (!retryableJobId || !E.cloud) return;
+    pollAbortRef.current?.abort();
+    const controller = new AbortController();
+    pollAbortRef.current = controller;
+    setSmsBusy(true);
+    setSmsMessage("Re-queuing failed SMS messages…");
+    try {
+      const started = await rest.apiRetrySmsPreviewJob(retryableJobId);
+      const total = pendingSummaryRef.current?.scanned || 1;
+      const result = await rest.apiWaitForSmsPreview(
+        started.job_id,
+        total,
+        (processed, tot) => setSmsMessage(formatScanProgress(processed, tot, false)),
+        controller.signal,
+      );
+      applyPreviewResult(result, started.job_id);
+    } catch (error: any) {
+      if (error?.name !== "AbortError") setSmsMessage(error?.message || "Could not retry SMS job.");
+    } finally {
+      setSmsBusy(false);
+    }
+  };
+
   const dismissCandidates = async (fingerprints: string[]) => {
     if (!fingerprints.length) return;
     const fpSet = new Set(fingerprints);
@@ -272,7 +300,7 @@ export function useSmsImportFlow(E: Engine) {
     setSmsCandidates(remaining);
     try {
       if (E.cloud) await rest.apiDismissSmsCandidates(fingerprints);
-    } catch { /* Keep local UI dismissed even if offline; next sync reconciles. */ }
+    } catch { /* Keep local UI dismissed; next sync reconciles. */ }
     if (remaining.length) {
       const meta = pendingSummaryRef.current;
       await saveSmsPendingReview({
@@ -291,12 +319,12 @@ export function useSmsImportFlow(E: Engine) {
     }
   };
 
-  const parsePastedSms = async (rawText: string) => {
+  const parsePastedSms = async (rawText: string, senderOverride = "MANUAL-SMS", dateOverride = "") => {
     const chunks = rawText
       .split(/\n{2,}/)
       .map((item) => item.trim())
       .filter(Boolean)
-      .slice(0, 25);
+      .slice(0, 100);
     if (!chunks.length) {
       setSmsMessage("Paste at least one payment SMS message to parse.");
       return;
@@ -308,24 +336,28 @@ export function useSmsImportFlow(E: Engine) {
     setSmsMessage("");
     try {
       await clearSmsPendingReview();
-      const now = Date.now();
-      const tzOffset = -new Date(now).getTimezoneOffset();
+      const baseMs = /^\d{4}-\d{2}-\d{2}$/.test(dateOverride)
+        ? new Date(`${dateOverride}T12:00:00`).getTime()
+        : Date.now();
+      const tzOffset = -new Date(baseMs).getTimezoneOffset();
+      const cleanSender = senderOverride.trim().slice(0, 200) || "MANUAL-SMS";
       const messages: SmsInboxMessage[] = chunks.map((body, idx) => ({
-        id: `pasted-${now}-${idx}`,
-        sender: "MANUAL-SMS",
+        id: `pasted-${baseMs}-${idx}`,
+        sender: cleanSender,
         body: body.slice(0, 5000),
-        timestamp: now - idx * 60000,
+        timestamp: baseMs - idx * 60000,
         timezone_offset_minutes: tzOffset,
       }));
+      let startedId = "pasted";
       const result = await rest.apiPreviewSms(
         messages,
         (processed, total) => {
           setSmsMessage(processed > 0 ? `Parsing messages ${processed} of ${total}…` : "Starting SMS parser…");
         },
-        undefined,
+        (jobId) => { startedId = jobId; },
         controller.signal,
       );
-      applyPreviewResult(result);
+      applyPreviewResult(result, startedId);
     } catch (error: any) {
       if (error?.name !== "AbortError") setSmsMessage(error?.message || "Could not parse the pasted SMS message.");
     } finally {
@@ -340,13 +372,13 @@ export function useSmsImportFlow(E: Engine) {
       return;
     }
     const valid = selected.every((candidate) => {
-      if (!Number.isFinite(candidate.amount) || candidate.amount <= 0 || !/^[A-Z]{3}$/.test(candidate.currency) || !/^\d{4}-\d{2}-\d{2}$/.test(candidate.date) || !candidate.description.trim()) return false;
-      if (candidate.account_id === SMS_CREATE_ACCOUNT) return lastFour(candidate.account_mask).length === 4 && candidate.amount > 0 && !!candidate.description.trim();
+      if (!Number.isFinite(candidate.amount) || candidate.amount <= 0 || !/^[A-Z]{3}$/.test(candidate.currency) || !/^\d{4}-\d{2}-\d{2}$/.test(candidate.date) || !candidate.description.trim() || candidate.description.length > 100) return false;
+      if (candidate.account_id === SMS_CREATE_ACCOUNT) return lastFour(candidate.account_mask).length === 4 && candidate.amount > 0;
       const account = E.accounts.find((item) => item.id === candidate.account_id);
       return account && account.currency === candidate.currency && account.type === (candidate.instrument_type || "bank") && (!candidate.account_mask || !account.accountMask || account.accountMask === lastFour(candidate.account_mask));
     });
     if (!valid) {
-      setSmsMessage("Correct each amount, currency, date, and account selection before importing.");
+      setSmsMessage("Correct each amount, currency, date, description (<= 100 chars), and account selection before importing.");
       return;
     }
     const accountsToCreate = [...new Set(selected.filter((candidate) => candidate.account_id === SMS_CREATE_ACCOUNT).map((candidate) => {
@@ -354,26 +386,23 @@ export function useSmsImportFlow(E: Engine) {
       return `${type} · ${candidate.institution_name || "account"} · ••${lastFour(candidate.account_mask)} · ${candidate.currency}`;
     }))];
     if (accountsToCreate.length && !accountCreationApproved) {
-      const confirmMsg = `If no matching account exists at save time, FinSight will create:\n${accountsToCreate.join("\n")}\n\nThen it will import the selected transactions. Only last-four digits are stored.`;
-      if (Platform.OS === "web" && typeof window !== "undefined") {
-        if (!window.confirm(`${accountsToCreate.length === 1 ? "Create this account?" : "Create these accounts?"}\n\n${confirmMsg}`)) return;
-      } else {
-        Alert.alert(
-          accountsToCreate.length === 1 ? "Create this account?" : "Create these accounts?",
-          confirmMsg,
-          [
-            { text: "Cancel", style: "cancel" },
-            { text: "Create & import", onPress: () => { void commitSms(true); } },
-          ],
-        );
-        return;
-      }
+      const confirmMsg = `If no matching account exists at save time, Finsight will create:\n${accountsToCreate.join("\n")}\n\nOnly last-four digits are stored.`;
+      E.openConfirm(
+        accountsToCreate.length === 1 ? "Create this account?" : "Create these accounts?",
+        confirmMsg,
+        [
+          { label: "Create & import", tone: "primary", onPress: () => commitSms(true) },
+          { label: "Cancel", tone: "neutral", onPress: () => {} },
+        ],
+      );
+      return;
     }
     setSmsBusy(true);
     try {
       const result = await rest.apiCommitSms(
         selected.map(({ selected: _selected, commit_error: _commitError, amountText: _amountText, ...candidate }) => ({
           ...candidate,
+          description: candidate.description.trim().slice(0, 100),
           account_id: candidate.account_id === SMS_CREATE_ACCOUNT ? null : candidate.account_id || null,
         })),
       );
@@ -417,9 +446,11 @@ export function useSmsImportFlow(E: Engine) {
     smsCandidates,
     setSmsCandidates,
     smsScanSummary,
+    hasRetryableSms: Boolean(retryableJobId),
     hasMoreOlderSms: Boolean(olderBeforeTimestamp),
     syncSms,
     scanOlderSms,
+    retryFailedJob,
     dismissCandidates,
     parsePastedSms,
     commitSms,
@@ -429,10 +460,10 @@ export function useSmsImportFlow(E: Engine) {
 export function IosShortcutBridgeCard({ ctx }: { ctx: Ctx }) {
   if (Platform.OS !== "ios") return null;
   return (
-    <View style={[ctx.s.cat, { borderTopWidth: 1, borderTopColor: ctx.T.edge, marginTop: 10, paddingTop: 10 }]}>
+    <View style={[ctx.s.cat, { borderTopWidth: 1, borderTopColor: ctx.T.divider, marginTop: 10, paddingTop: 10 }]}>
       <Text style={ctx.s.title}>Apple Shortcuts SMS Bridge (iOS 16+)</Text>
-      <Text style={[ctx.s.meta, { marginTop: 4, lineHeight: 15 }]}>
-        In Apple Shortcuts → Automation → + → Message (contains e.g. debited/credited/spent) → Run &ldquo;Log Payment SMS&rdquo; in FinSight. Incoming alerts queue automatically for review here.
+      <Text style={[ctx.s.meta, { marginTop: 4, lineHeight: 18 }]}>
+        In Apple Shortcuts → Automation → + → Message → Run &ldquo;Log Payment SMS&rdquo; in Finsight. Incoming alerts queue automatically for review here.
       </Text>
     </View>
   );
@@ -446,6 +477,8 @@ export function SmsReviewList({
   smsCandidates,
   setSmsCandidates,
   smsScanSummary,
+  hasRetryableSms,
+  retryFailedJob,
   hasMoreOlderSms,
   scanOlderSms,
   dismissCandidates,
@@ -458,6 +491,8 @@ export function SmsReviewList({
   smsCandidates: ReviewableSmsCandidate[];
   setSmsCandidates: React.Dispatch<React.SetStateAction<ReviewableSmsCandidate[]>>;
   smsScanSummary: string;
+  hasRetryableSms?: boolean;
+  retryFailedJob?: () => Promise<void>;
   hasMoreOlderSms?: boolean;
   scanOlderSms?: () => Promise<void>;
   dismissCandidates?: (fingerprints: string[]) => Promise<void>;
@@ -467,13 +502,13 @@ export function SmsReviewList({
     <>
       {smsBusy && (
         <View accessibilityRole="progressbar" style={{ flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10 }}>
-          <WebSpinner label="Scanning payment messages" color={ctx.T.emerald} />
+          <WebSpinner label="Scanning payment messages" color={ctx.T.primary} />
           <Text style={ctx.s.meta}>{smsMessage || "Filtering and parsing payment alerts…"}</Text>
         </View>
       )}
       {!!smsScanSummary && <Text style={[ctx.s.meta, { marginTop: 10 }]}>{smsScanSummary}</Text>}
       {smsCandidates.map((candidate, index) => (
-        <View key={candidate.fingerprint} style={[ctx.s.cat, { borderTopWidth: 1, borderTopColor: ctx.T.edge, marginTop: 8, paddingTop: 10 }]}>
+        <View key={candidate.fingerprint} style={[ctx.s.cat, { borderTopWidth: 1, borderTopColor: ctx.T.divider, marginTop: 8, paddingTop: 10 }]}>
           <Pressable
             accessibilityRole="checkbox"
             accessibilityState={{ checked: candidate.selected }}
@@ -482,15 +517,27 @@ export function SmsReviewList({
           >
             <Text style={ctx.s.title}>{candidate.selected ? "☑" : "□"} {candidate.type.toUpperCase()} · {candidate.currency} {candidate.amount}</Text>
           </Pressable>
-          <Text style={[ctx.s.meta, { marginBottom: 5 }]}>Transaction type</Text>
+          <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Transaction type</Text>
           <Chips ctx={ctx} options={["expense", "income"]} value={candidate.type} onChange={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, type: value as SmsCandidate["type"] } : item)))} />
-          <Field ctx={ctx} label="Description" value={candidate.description} onChangeText={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, description: value } : item)))} />
+          <Field
+            ctx={ctx}
+            label={`Description (${candidate.description.length}/100)`}
+            value={candidate.description}
+            maxLength={100}
+            onChangeText={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, description: value.slice(0, 100) } : item)))}
+          />
           <Field
             ctx={ctx}
             label="Amount"
             value={candidate.amountText ?? String(candidate.amount)}
             keyboardType="decimal-pad"
             onChangeText={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, amountText: value, amount: Number(value) } : item)))}
+          />
+          <DateField
+            ctx={ctx}
+            label="Transaction date"
+            value={candidate.date}
+            onChangeText={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, date: value } : item)))}
           />
           <Field ctx={ctx} label="Category" value={candidate.category} onChangeText={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, category: value } : item)))} />
           <Field
@@ -535,9 +582,9 @@ export function SmsReviewList({
               )
             }
             keyboardType="number-pad"
-            placeholder="5352"
+            placeholder="4821"
           />
-          <Text style={[ctx.s.meta, { marginBottom: 5 }]}>Detected account type</Text>
+          <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Detected account type</Text>
           <Chips
             ctx={ctx}
             options={["bank", "credit", "cash"]}
@@ -552,7 +599,7 @@ export function SmsReviewList({
               )
             }
           />
-          <Text style={[ctx.s.meta, { marginBottom: 5 }]}>Save to account</Text>
+          <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Save to account</Text>
           {(() => {
             const suffix = lastFour(candidate.account_mask);
             const expectedType = candidate.instrument_type || "bank";
@@ -579,21 +626,20 @@ export function SmsReviewList({
                   }}
                 />
                 {candidate.account_id === SMS_CREATE_ACCOUNT && (
-                  <Text style={[ctx.s.meta, { marginTop: 2 }]}>This account will be created when you import the selected transaction.</Text>
+                  <Text style={[ctx.s.meta, { marginTop: 2 }]}>This masked account will be created when you import.</Text>
                 )}
                 {!suffix && !options.length && (
-                  <Text style={ctx.s.meta}>No last-four code was detected. Select an existing account with the same currency.</Text>
+                  <Text style={ctx.s.meta}>No last-four code detected. Select an existing account with the same currency.</Text>
                 )}
               </>
             );
           })()}
-          <Text style={ctx.s.meta}>Transaction date · {candidate.date}</Text>
           {dismissCandidates && (
             <Pressable accessibilityRole="button" style={{ alignSelf: "flex-start", paddingVertical: 6 }} onPress={() => { void dismissCandidates([candidate.fingerprint]); }}>
-              <Text style={{ color: ctx.T.muted, fontSize: 10, fontWeight: "600" }}>Ignore this SMS</Text>
+              <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.outline }}>Ignore this SMS</Text>
             </Pressable>
           )}
-          {!!candidate.commit_error && <Text accessibilityRole="alert" style={ctx.s.help}>{candidate.commit_error}</Text>}
+          {!!candidate.commit_error && <Text accessibilityRole="alert" style={[ctx.s.help, { color: ctx.T.error }]}>{candidate.commit_error}</Text>}
         </View>
       ))}
       {!!smsCandidates.length && (
@@ -606,15 +652,20 @@ export function SmsReviewList({
           />
           {dismissCandidates && (
             <Pressable accessibilityRole="button" style={[ctx.s.ghostBtn, { marginTop: 8 }]} onPress={() => { void dismissCandidates(smsCandidates.map((item) => item.fingerprint)); }}>
-              <Text style={{ color: ctx.T.muted, fontSize: 11, fontWeight: "700" }}>Dismiss all</Text>
+              <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onSurfaceVariant }}>Dismiss all</Text>
             </Pressable>
           )}
         </View>
       )}
       {!!smsMessage && !smsBusy && <Text accessibilityLiveRegion="polite" style={[ctx.s.help, { marginTop: 8 }]}>{smsMessage}</Text>}
+      {hasRetryableSms && retryFailedJob && !smsBusy && (
+        <Pressable accessibilityRole="button" style={[ctx.s.ghostBtn, { marginTop: 8 }]} onPress={() => { void retryFailedJob(); }}>
+          <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.link }}>Retry failed messages</Text>
+        </Pressable>
+      )}
       {hasMoreOlderSms && scanOlderSms && !smsBusy && (
         <Pressable accessibilityRole="button" style={[ctx.s.ghostBtn, { marginTop: 8 }]} onPress={() => { void scanOlderSms(); }}>
-          <Text style={{ color: ctx.T.link, fontSize: 11, fontWeight: "700" }}>Scan older SMS</Text>
+          <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.link }}>Scan older SMS</Text>
         </Pressable>
       )}
     </>

@@ -1,17 +1,17 @@
 // ============================================================
 // App state engine.
 //   FRONTEND ⇄ BACKEND split: all persistence goes through the
-//   REST API (src/lib/restClient.ts → backend/server.js). Account,
-//   transaction, goal, bill and profile mutations are persisted in
-//   Supabase. A local snapshot is kept for read-only access during outages;
-//   financial changes still require a live server response.
+//   REST API (src/lib/restClient.ts → backend/server.js).
+//   All mutations require a live server response; read-only cached
+//   snapshot is retained for offline resilience.
 // ============================================================
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Platform, Share } from "react-native";
 import * as rest from "./restClient";
 import { localIsoDate } from "./format";
 import type { Priority } from "./goalEngine";
 import { preloadAppAssets, scheduleTask } from "./webScheduling";
+import type { ConfirmOption } from "../components/web/WebDialog";
 
 export type Tab = "Spend" | "Due" | "Invest" | "Goal" | "Bill";
 export type Kind = "Expense" | "Income" | "Transfer" | "Due" | "Bill" | "Goal" | "Investment";
@@ -20,17 +20,19 @@ export interface UserProfile { fullName: string; email: string; phone: string; c
 export interface Account { id: string; name: string; type: string; balance: number; currency: string; institutionName?: string | null; accountMask?: string | null }
 export interface Tx { id: string; title: string; category: string; amount: number; currency: string; toAmount?: number; toCurrency?: string; exchangeRate?: number; kind: "income" | "expense" | "transfer"; date: string; note?: string; accountId?: string; accountName?: string; accountMask?: string | null; toAccountId?: string; toAccountName?: string; source?: string }
 export interface Due { id: string; person: string; amount: number; paid: number; currency: string; direction: "i_owe" | "owed_to_me"; date: string; note?: string }
-export interface DuePayment { id: string; amount: number; currency: string; note: string; date: string }
-export interface Asset { id: string; name: string; type: string; invested: number; value: number; currency: string }
-export interface InvTx { id: string; type: string; amount: number; currency: string; date: string }
+export interface DuePayment { id: string; due_id?: string; amount: number; currency: string; note: string; date: string }
+export interface Asset { id: string; name: string; type: string; invested: number; value: number; currency: string; purchaseDate?: string }
+export interface InvTx { id: string; type: string; amount: number; currency: string; date: string; note?: string }
 export interface Goal { id: string; name: string; target: number; saved: number; currency: string; date: string; priority: Priority }
+export interface GoalContribution { id: string; goal_id: string; amount: number; currency: string; date: string; note: string }
 export interface Bill { id: string; name: string; amount: number; currency: string; category: string; frequency: string; date: string; status: string; accountId?: string; reminderDays?: number }
 export interface BillOccurrence { id: string; bill_id: string; due_date: string; amount: number; currency: string; status: string }
-export interface CategoryOption { id: string; name: string; type: string; budgetLimit: number }
+export interface CategoryOption { id: string; name: string; type: "income" | "expense" | "transfer" | string; budgetLimit: number }
 export interface Budget { id: string; category: string; period_start: string; amount: number; currency: string; rollover_enabled: boolean; carry_in: number }
 export interface AccountReconciliation { id: string; account_id: string; system_balance: number; actual_balance: number; adjustment: number; note: string; reconciled_at: string }
 export interface ExchangeRate { id: string; from_currency: string; to_currency: string; rate: number; effective_on: string }
 export interface ImportBatch { id: string; source: "csv" | "sms"; file_name?: string | null; rows_total: number; imported_count: number; duplicate_count: number; failed_count: number; errors: any[]; created_at: string }
+export interface ConnectedSource { id: string; kind: "broker" | "card"; provider: string; label?: string; status: string; meta?: any }
 
 const iso = localIsoDate;
 const nextBillDate = (value: string, frequency: string) => {
@@ -55,7 +57,7 @@ export interface QuickInput {
   kind: Kind;
   name: string;
   amount: number;
-  extra: string;          // category / direction / frequency / asset type
+  extra: string;
   priority?: Priority;
   date?: string;
   accountId?: string;
@@ -66,18 +68,29 @@ export interface QuickInput {
   currentValue?: number;
   savedAmount?: number;
   reminderDays?: number;
+  category?: string;
   note?: string;
 }
 
+export interface ConfirmModalState {
+  title: string;
+  message: string;
+  actions: ConfirmOption[];
+}
+
 export function useAppEngine() {
-  const cloud = rest.isApiConfigured; // REST backend configured? → live mode
+  const cloud = rest.isApiConfigured;
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [profileLoaded, setProfileLoaded] = useState(false);
-  const [authMode, setAuthMode] = useState<"welcome" | "login" | "signup" | "reset">("welcome");
+  const [authMode, setAuthMode] = useState<"welcome" | "login" | "signup" | "reset">("login");
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [authErrorCode, setAuthErrorCode] = useState<string | undefined>(undefined);
+  const [authRetryAfter, setAuthRetryAfter] = useState<number | undefined>(undefined);
   const [authInfo, setAuthInfo] = useState("");
   const [authEmail, setAuthEmail] = useState("");
+  const [deletionPending, setDeletionPending] = useState(false);
+
   const [tab, setTab] = useState<Tab>("Spend");
   const [subpage, setSubpageState] = useState<string>("");
   const subpageRef = useRef("");
@@ -101,6 +114,7 @@ export function useAppEngine() {
     subpageRef.current = "";
     setSubpageState("");
   }, []);
+
   const [selected, setSelected] = useState<any>(null);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickThoughtSeed, setQuickThoughtSeed] = useState("");
@@ -110,7 +124,8 @@ export function useAppEngine() {
   }, []);
   const [moreOpen, setMoreOpen] = useState(false);
   const [toast, setToast] = useState<string>("");
-  const [notifications, setNotifications] = useState<{ id: string; title: string; body: string; time: string; read: boolean }[]>([]);
+  const [readAlertIds, setReadAlertIds] = useState<Record<string, boolean>>({});
+  const [confirmModal, setConfirmModal] = useState<ConfirmModalState | null>(null);
   const [offline, setOffline] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
@@ -123,6 +138,7 @@ export function useAppEngine() {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [invTx, setInvTx] = useState<Record<string, InvTx[]>>({});
   const [goals, setGoals] = useState<Goal[]>([]);
+  const [goalContributions, setGoalContributions] = useState<Record<string, GoalContribution[]>>({});
   const [bills, setBills] = useState<Bill[]>([]);
   const [billPayments, setBillPayments] = useState<Record<string, { id: string; amount: number; date: string; occurrenceId?: string; transactionId?: string | null }[]>>({});
   const [billOccurrences, setBillOccurrences] = useState<BillOccurrence[]>([]);
@@ -133,12 +149,38 @@ export function useAppEngine() {
   const [reconciliations, setReconciliations] = useState<AccountReconciliation[]>([]);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>([]);
   const [importBatches, setImportBatches] = useState<ImportBatch[]>([]);
+  const [connectedSources, setConnectedSources] = useState<ConnectedSource[]>([]);
+  const [subscription, setSubscription] = useState<rest.SubscriptionRecord>({ plan: "free", status: "active", billing_cycle: "monthly", current_period_end: null });
   const billPaymentLocks = useRef(new Set<string>());
 
-  const notify = (title: string, body: string) => {
+  const notify = useCallback((title: string, body: string) => {
     setToast(`${title} · ${body}`);
-    setTimeout(() => setToast(""), 3200);
-  };
+    setTimeout(() => setToast(""), 3400);
+  }, []);
+
+  const showAlert = useCallback((title: string, message: string) => {
+    if (Platform.OS === "web") {
+      setConfirmModal({ title, message, actions: [{ label: "OK", tone: "primary", onPress: () => {} }] });
+    } else {
+      Alert.alert(title, message);
+    }
+  }, []);
+
+  const openConfirm = useCallback((title: string, message: string, actions: ConfirmOption[]) => {
+    if (Platform.OS === "web") {
+      setConfirmModal({ title, message, actions });
+    } else {
+      Alert.alert(
+        title,
+        message,
+        actions.map((a) => ({
+          text: a.label,
+          style: a.tone === "danger" ? "destructive" : a.label.toLowerCase() === "cancel" ? "cancel" : "default",
+          onPress: () => { void a.onPress(); },
+        })),
+      );
+    }
+  }, []);
 
   // ---------- derived metrics ----------
   const today = new Date();
@@ -245,42 +287,95 @@ export function useAppEngine() {
   const dueThisWeek = dueThisWeekByCurrency.find((item) => item.currency === currency)?.amount || 0;
   const overdueBills = bills.filter((bill) => bill.status.toLowerCase() !== "paid" && bill.date < todayIso && remainingBillAmount(bill) > 0);
 
-  // ---------- REST sync helpers (frontend ⇄ backend) ----------
+  // Derived smart alerts + unread tracking
+  const smartAlerts = useMemo(() => {
+    const list: { id: string; title: string; body: string; tone: "error" | "warning" | "primary"; kind: "due" | "budget" | "goal"; actionLabel: string; targetSubpage: string; targetTab?: Tab }[] = [];
+    overdueBills.forEach((b) => list.push({
+      id: "ob-" + b.id, title: `Overdue bill: ${b.name}`,
+      body: `${b.currency} ${remainingBillAmount(b).toLocaleString()} was due on ${b.date}. Mark it paid to clear this alert.`,
+      tone: "error", kind: "due", actionLabel: "Review bill", targetSubpage: "", targetTab: "Bill",
+    }));
+    bills.filter((b) => b.status.toLowerCase() !== "paid" && b.date >= todayIso && b.date <= iso(3)).forEach((b) => list.push({
+      id: "ds-" + b.id, title: `${b.name} due soon`,
+      body: `${b.currency} ${remainingBillAmount(b).toLocaleString()} scheduled for ${b.date}.`,
+      tone: "warning", kind: "due", actionLabel: "Review bill", targetSubpage: "", targetTab: "Bill",
+    }));
+    budgetAlerts.forEach((budget) => list.push({
+      id: budget.id,
+      title: budget.over ? `${budget.category} budget exceeded` : `${budget.category} budget at ${Math.round(budget.percent)}%`,
+      body: budget.over
+        ? `${budget.currency} ${Math.abs(budget.amount).toLocaleString()} over the recorded limit.`
+        : `${Math.round(budget.percent)}% used · ${budget.currency} ${budget.amount.toLocaleString()} remains this month.`,
+      tone: budget.over ? "error" : "warning", kind: "budget", actionLabel: "Adjust budget", targetSubpage: "Spending pace",
+    }));
+    dues.filter((d) => d.direction === "owed_to_me" && d.date && d.date < todayIso && d.amount - d.paid > 0).forEach((d) => list.push({
+      id: "od-" + d.id, title: `Collect from ${d.person}`,
+      body: `${d.currency} ${(d.amount - d.paid).toLocaleString()} is past its ${d.date} due date.`,
+      tone: "primary", kind: "due", actionLabel: "Open Due tab", targetSubpage: "", targetTab: "Due",
+    }));
+    const currencyGoals = goals.filter((g) => g.currency === currency);
+    if (currencyGoals.length) {
+      const need = currencyGoals.reduce((n, g) => { const m = Math.max(1, Math.ceil((new Date(g.date).getTime() - Date.now()) / (30 * 86400000))); return n + Math.max(0, g.target - g.saved) / m; }, 0);
+      if (need > availableSavings) list.push({
+        id: "gc-" + currency, title: "Goal conflict detected",
+        body: `Your ${currency} goals need ${Math.round(need).toLocaleString()}/mo but only ${Math.round(availableSavings).toLocaleString()} is available.`,
+        tone: "error", kind: "goal", actionLabel: "Open Goal planning", targetSubpage: "Goal conflict analysis", targetTab: "Goal",
+      });
+    }
+    return list;
+  }, [overdueBills, bills, budgetAlerts, dues, goals, currency, availableSavings, todayIso]);
+
+  const unreadAlertCount = smartAlerts.filter((a) => !readAlertIds[a.id]).length;
+  const markAlertRead = (id: string) => setReadAlertIds((prev) => ({ ...prev, [id]: true }));
+  const markAllAlertsRead = () => {
+    const next: Record<string, boolean> = {};
+    smartAlerts.forEach((a) => { next[a.id] = true; });
+    setReadAlertIds(next);
+  };
+
+  // ---------- REST sync helpers ----------
   const hydrateFromSync = (p: rest.SyncPayload) => {
     const accMap: Record<string, string> = {};
     setAccounts((p.accounts || []).map((a: any) => { accMap[a.id] = a.name; return { id: a.id, name: a.name, type: a.type, balance: Number(a.balance || 0), currency: a.currency || p.profile?.currency || "INR", institutionName: a.institution_name || null, accountMask: a.account_mask || null }; }));
     setTx((p.transactions || []).map((t: any) => ({
       id: t.id, title: t.title || t.description || t.category, category: t.category, amount: Number(t.amount),
       currency: t.currency || "INR", toAmount: t.to_amount == null ? undefined : Number(t.to_amount), toCurrency: t.to_currency, exchangeRate: t.exchange_rate == null ? undefined : Number(t.exchange_rate),
-      kind: t.type, date: String(t.date || "").slice(0, 10), note: t.note, accountId: t.account_id, accountName: accMap[t.account_id], accountMask: (p.accounts || []).find((a: any) => a.id === t.account_id)?.account_mask || null, source: t.source || "manual",
+      kind: t.type, date: String(t.date || "").slice(0, 10), note: t.note || "", accountId: t.account_id, accountName: accMap[t.account_id], accountMask: (p.accounts || []).find((a: any) => a.id === t.account_id)?.account_mask || null, source: t.source || "manual",
       toAccountId: t.to_account_id, toAccountName: accMap[t.to_account_id],
     })));
     setDues((p.dues || []).map((d: any) => ({
       id: d.id, person: d.person_name, amount: Number(d.amount), paid: Number(d.paid_amount || 0), currency: d.currency || "INR",
-      direction: d.direction, date: String(d.due_date || "").slice(0, 10), note: d.note,
+      direction: d.direction, date: String(d.due_date || "").slice(0, 10), note: d.note || "",
     })));
     setAssets((p.investments || []).map((a: any) => ({
-      id: a.id, name: a.asset_name, type: a.type, invested: Number(a.invested_amount), value: Number(a.current_value), currency: a.currency || "INR",
+      id: a.id, name: a.asset_name, type: a.type, invested: Number(a.invested_amount), value: Number(a.current_value), currency: a.currency || "INR", purchaseDate: a.purchase_date ? String(a.purchase_date).slice(0, 10) : undefined,
     })));
     setGoals((p.goals || []).map((g: any) => ({
       id: g.id, name: g.name, target: Number(g.target_amount), saved: Number(g.current_amount || 0), currency: g.currency || "INR",
-      date: String(g.target_date || "").slice(0, 10), priority: g.priority,
+      date: String(g.target_date || "").slice(0, 10),
+      priority: ((String(g.priority || "important").charAt(0).toUpperCase() + String(g.priority || "important").slice(1).toLowerCase()) as Priority),
     })));
+    const gc: Record<string, GoalContribution[]> = {};
+    (p.goalContributions || []).forEach((x: any) => {
+      const k = x.goal_id;
+      (gc[k] = gc[k] || []).push({ id: x.id, goal_id: k, amount: Number(x.amount), currency: x.currency || "INR", date: String(x.date || x.created_at || "").slice(0, 10), note: x.note || "" });
+    });
+    setGoalContributions(gc);
     setBills((p.bills || []).map((b: any) => ({
       id: b.id, name: b.name, amount: Number(b.amount), frequency: b.frequency,
-      currency: b.currency || "INR", category: b.category || "Other", date: String(b.next_due_date || "").slice(0, 10), status: b.status, accountId: b.account_id, reminderDays: b.reminder_days,
+      currency: b.currency || "INR", category: b.category || "Bills", date: String(b.next_due_date || "").slice(0, 10), status: b.status, accountId: b.account_id, reminderDays: b.reminder_days ?? 3,
     })));
     setBillOccurrences((p.billOccurrences || []).map((x: any) => ({ ...x, amount: Number(x.amount), due_date: String(x.due_date || "").slice(0, 10) })));
     setCategories((p.categories || []).map((c: any) => ({ id: c.id, name: c.name, type: c.type, budgetLimit: Number(c.budget_limit || 0) })));
     setBudgets((p.budgets || []).map((b: any) => ({ ...b, amount: Number(b.amount), carry_in: Number(b.carry_in || 0) })));
     const dp: Record<string, DuePayment[]> = {};
-    (p.duePayments || []).forEach((x: any) => { const k = x.due_id; (dp[k] = dp[k] || []).push({ id: x.id, amount: Number(x.amount), currency: x.currency || "INR", note: x.note || "", date: String(x.date || x.payment_date || x.created_at || "").slice(0, 10) }); });
+    (p.duePayments || []).forEach((x: any) => { const k = x.due_id; (dp[k] = dp[k] || []).push({ id: x.id, due_id: k, amount: Number(x.amount), currency: x.currency || "INR", note: x.note || "", date: String(x.date || x.payment_date || x.created_at || "").slice(0, 10) }); });
     setDuePayments(dp);
     const bp: Record<string, { id: string; amount: number; date: string; occurrenceId?: string; transactionId?: string | null }[]> = {};
     (p.billPayments || []).forEach((x: any) => { const k = x.bill_id; (bp[k] = bp[k] || []).push({ id: x.id, amount: Number(x.amount), date: String(x.date || x.paid_on || "").slice(0, 10), occurrenceId: x.occurrence_id, transactionId: x.transaction_id }); });
     setBillPayments(bp);
     const it: Record<string, InvTx[]> = {};
-    (p.invTx || []).forEach((x: any) => { const k = x.investment_id; (it[k] = it[k] || []).push({ id: x.id, type: x.type, amount: Number(x.amount), currency: x.currency || "INR", date: String(x.date || "").slice(0, 10) }); });
+    (p.invTx || []).forEach((x: any) => { const k = x.investment_id; (it[k] = it[k] || []).push({ id: x.id, type: x.type, amount: Number(x.amount), currency: x.currency || "INR", date: String(x.date || "").slice(0, 10), note: x.note || "" }); });
     setInvTx(it);
     if (p.profile) {
       setProfile({ fullName: p.profile.full_name || "", email: p.profile.email || "", phone: p.profile.phone_number || "" });
@@ -299,18 +394,32 @@ export function useAppEngine() {
       ...x, rows_total: Number(x.rows_total), imported_count: Number(x.imported_count),
       duplicate_count: Number(x.duplicate_count), failed_count: Number(x.failed_count),
     })));
+    setConnectedSources((p.connectedSources || []).map((x: any) => ({
+      id: x.id, kind: x.kind, provider: x.provider, label: x.label, status: x.status, meta: x.meta,
+    })));
   };
 
   const refreshCloud = async (silent = false) => {
     if (!cloud) return;
     setSyncing(true);
     try {
-      const payload = await rest.apiSync();
+      const [payload, sub] = await Promise.all([
+        rest.apiSync(),
+        rest.apiGetSubscription().catch(() => null),
+      ]);
       hydrateFromSync(payload);
+      if (sub) setSubscription(sub);
       setOffline(Boolean(payload.offline));
     } catch (e: any) {
+      if (Number(e?.status) === 423) {
+        setDeletionPending(true);
+        setProfile(null);
+        setAuthMode("login");
+        setAuthError(e?.message || "Account deletion is scheduled.");
+        return;
+      }
       setOffline(true);
-      if (!silent) Alert.alert("Workspace sync failed", e?.message || "Could not sync with the REST API.");
+      if (!silent) showAlert("Workspace sync failed", e?.message || "Could not sync with the REST API.");
     } finally {
       setSyncing(false);
     }
@@ -322,26 +431,34 @@ export function useAppEngine() {
 
     (async () => {
       if (!cloud) { if (active) setProfileLoaded(true); return; }
-      // App loading → dashboard: check token and preload cached snapshot immediately (SWR)
-      // while revalidating the live session in parallel.
       const token = await rest.getAuthToken();
       if (!token) {
-        if (active) { setProfile(null); setAuthMode("welcome"); setProfileLoaded(true); }
+        if (active) { setProfile(null); setAuthMode("login"); setProfileLoaded(true); }
         return;
       }
 
       const [cached, meResult] = await Promise.all([
         rest.apiCachedWorkspace(),
-        rest.apiMe().then((user) => ({ user, rejected: false, message: "" })).catch(async (error: any) => {
-          const rejected = [401, 403, 423].includes(Number(error?.status));
+        rest.apiMe().then((user) => ({ user, status: 200, rejected: false, message: "" })).catch(async (error: any) => {
+          const status = Number(error?.status);
+          const isLocked = status === 423;
+          const rejected = [401, 403].includes(status);
           if (rejected) await rest.apiLogout();
-          return { user: null as rest.AuthUser | null, rejected, message: error?.message || "Please sign in again." };
+          return { user: null as rest.AuthUser | null, status, rejected, isLocked, message: error?.message || "Please sign in again." };
         }),
       ]);
 
       if (!active) return;
 
-      // Instant preload from local snapshot if available and not rejected
+      if ((meResult as any).isLocked) {
+        setDeletionPending(true);
+        setProfile(null);
+        setAuthMode("login");
+        setAuthError(meResult.message);
+        setProfileLoaded(true);
+        return;
+      }
+
       if (!meResult.rejected && cached?.profile) {
         hydrateFromSync(cached);
         setProfile({ fullName: cached.profile.full_name || "", email: cached.profile.email || "", phone: cached.profile.phone_number || "" });
@@ -350,10 +467,10 @@ export function useAppEngine() {
       }
 
       if (meResult.user) {
+        setDeletionPending(false);
         setProfile({ fullName: meResult.user.fullName, email: meResult.user.email, phone: meResult.user.phone || "" });
         await refreshCloud(Boolean(cached?.profile));
         if (active) setProfileLoaded(true);
-        // Low-priority background prefetching for secondary screens & provider logos
         void scheduleTask(() => {
           void rest.apiPrefetchTransactionPage().catch(() => undefined);
           void rest.apiPrefetchSubscriptionPlans().catch(() => undefined);
@@ -373,7 +490,7 @@ export function useAppEngine() {
         setProfileLoaded(true);
       } else if (!cached?.profile) {
         setProfile(null);
-        setAuthMode("welcome");
+        setAuthMode("login");
         setProfileLoaded(true);
       }
     })();
@@ -387,22 +504,32 @@ export function useAppEngine() {
 
   const guard = async (fn: () => Promise<void>) => {
     if (!cloud) {
-      Alert.alert("Supabase connection required", "Set EXPO_PUBLIC_API_URL and connect to the Supabase backed API before saving financial data.");
+      showAlert("Connection required", "Set EXPO_PUBLIC_API_URL and connect to the backend API before saving financial data.");
       return false;
     }
     if (offline) {
-      Alert.alert("Offline snapshot", "Your cached finances are available to view. Reconnect and tap the offline banner to sync before making changes.");
+      showAlert("Offline snapshot", "Your cached finances are read-only while offline. Reconnect and tap Sync before making changes.");
       return false;
     }
-    try { await fn(); return true; } catch (e: any) { Alert.alert("Something went wrong", e?.message || "Please try again."); return false; }
+    try { await fn(); return true; }
+    catch (e: any) {
+      if (e?.code === "PLAN_LIMIT_REACHED") {
+        openConfirm("Plan limit reached", e?.message || "Your current plan limit has been reached.", [
+          { label: "View plans", tone: "primary", onPress: () => { setSubpage("Subscription"); } },
+          { label: "Close", tone: "neutral", onPress: () => {} },
+        ]);
+      } else {
+        showAlert("Something went wrong", e?.message || "Please try again.");
+      }
+      return false;
+    }
   };
 
-  // ---------- custom SQL auth via REST API (Supabase Auth is not used) ----------
+  // ---------- custom SQL auth via REST API ----------
   const signUp = async (value: UserProfile, password: string) => {
     if (!cloud) { setAuthError("The API is not configured. Set EXPO_PUBLIC_API_URL to sign up."); return; }
     if (authBusy) return;
-    setAuthError("");
-    setAuthInfo("");
+    setAuthError(""); setAuthErrorCode(undefined); setAuthRetryAfter(undefined); setAuthInfo("");
     setAuthBusy(true);
     try {
       const result = await rest.apiRegister(value.fullName, value.phone, value.email, password, value.currency || "INR");
@@ -418,22 +545,46 @@ export function useAppEngine() {
       }
     } catch (error: any) {
       setAuthError(error?.message || "We couldn't create your account. Please try again.");
+      setAuthErrorCode(error?.code);
+      setAuthRetryAfter(error?.retryAfterSeconds);
     } finally { setAuthBusy(false); }
   };
 
   const signIn = async (email: string, password: string) => {
     if (!cloud) { setAuthError("The API is not configured. Set EXPO_PUBLIC_API_URL to sign in."); return; }
     if (authBusy) return;
-    setAuthError("");
-    setAuthInfo("");
+    setAuthError(""); setAuthErrorCode(undefined); setAuthRetryAfter(undefined); setAuthInfo("");
     setAuthBusy(true);
     try {
       const user = await rest.apiLogin(email, password);
+      setDeletionPending(false);
       setProfile({ fullName: user.fullName, email: user.email, phone: user.phone });
       await refreshCloud();
     } catch (error: any) {
       setAuthError(error?.message || "We couldn't sign you in. Please try again.");
+      setAuthErrorCode(error?.code);
+      setAuthRetryAfter(error?.retryAfterSeconds);
     } finally { setAuthBusy(false); }
+  };
+
+  const cancelAccountDeletion = async () => {
+    if (!cloud || authBusy) return;
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      await rest.apiCancelAccountDeletion();
+      setDeletionPending(false);
+      const me = await rest.apiMe();
+      if (me) {
+        setProfile({ fullName: me.fullName, email: me.email, phone: me.phone || "" });
+        await refreshCloud();
+        notify("Account restored", "Scheduled deletion was cancelled.");
+      }
+    } catch (error: any) {
+      setAuthError(error?.message || "Could not cancel scheduled deletion.");
+    } finally {
+      setAuthBusy(false);
+    }
   };
 
   const resetPassword = (_email: string) => guard(async () => {
@@ -442,35 +593,42 @@ export function useAppEngine() {
     await rest.apiRequestPasswordReset(email);
     setAuthEmail(email);
     setAuthInfo("If an account exists for that email, a password reset link has been sent.");
-    setAuthMode("login");
+    if (!profile) setAuthMode("login");
+    else notify("Reset link sent", `Check ${email} to choose a new password.`);
   });
+
   const resendVerification = async (email: string) => {
     try {
       await rest.apiResendVerification(email.trim().toLowerCase());
       setAuthInfo("If your account needs verification, a new link has been sent.");
-      setAuthError("");
-    } catch (error: any) { setAuthError(error?.message || "Could not send a verification link."); }
+      setAuthError(""); setAuthErrorCode(undefined);
+    } catch (error: any) {
+      setAuthError(error?.message || "Could not send a verification link.");
+      setAuthRetryAfter(error?.retryAfterSeconds);
+    }
   };
 
   const logout = async () => {
     subpageHistory.current = []; subpageRef.current = ""; setSubpageState(""); setMoreOpen(false);
-    setAuthError("");
-    setAuthInfo("");
+    setAuthError(""); setAuthErrorCode(undefined); setAuthRetryAfter(undefined); setAuthInfo("");
+    setDeletionPending(false);
     setOffline(false);
-    if (cloud) { await rest.apiLogout(); setProfile(null); setAuthMode("welcome"); }
-    else { setProfile(null); setAuthMode("welcome"); }
+    if (cloud) { await rest.apiLogout(); setProfile(null); setAuthMode("login"); }
+    else { setProfile(null); setAuthMode("login"); }
   };
+
   const deleteAccount = async () => {
-    if (!cloud) { Alert.alert("Connection required", "Sign in to the server before deleting your account."); return; }
-    if (offline) { Alert.alert("Connection required", "Reconnect to the server before scheduling account deletion."); return; }
+    if (!cloud) { showAlert("Connection required", "Sign in to the server before deleting your account."); return; }
+    if (offline) { showAlert("Connection required", "Reconnect to the server before scheduling account deletion."); return; }
     try {
-      await rest.apiDeleteAccount();
+      const result = await rest.apiDeleteAccount();
       await rest.apiLogout();
       setProfile(null);
-      setAuthMode("welcome");
-      Alert.alert("Deletion scheduled", "Your account is locked and scheduled for permanent deletion in 7 days. Sign in again within 7 days to cancel.");
+      setAuthMode("login");
+      const when = result.deletionScheduledAt ? String(result.deletionScheduledAt).slice(0, 10) : "7 days";
+      setAuthInfo(`Account locked and scheduled for permanent deletion on ${when}. Sign in within ${result.recoveryDays || 7} days to cancel.`);
     } catch (error: any) {
-      Alert.alert("Could not schedule deletion", error?.message || "Please try again.");
+      showAlert("Could not schedule deletion", error?.message || "Please try again.");
     }
   };
 
@@ -490,196 +648,263 @@ export function useAppEngine() {
   // ---------- quick add ----------
   const quickAdd = (input: QuickInput) => guard(async () => {
     const val = input.amount;
-    if (!input.name.trim() || !val || val <= 0) { Alert.alert("Check your entry", "Enter a name and an amount greater than zero."); return; }
-    const id = String(Date.now());
-    if (cloud) {
-      const date = input.date || iso(0);
-      if (input.kind === "Expense" || input.kind === "Income" || input.kind === "Transfer") {
-        if (!accounts.length) throw new Error("Add an account before recording transactions.");
-        const sourceId = input.accountId || accounts[0].id;
-        const dest = input.kind === "Transfer" ? accounts.find((a) => a.id === input.toAccountId) : undefined;
-        if (input.kind === "Transfer" && !dest) throw new Error("A transfer needs two accounts. Add another account first.");
-        const source = accounts.find((a) => a.id === sourceId);
-        await rest.apiCreate("transactions", {
-          account_id: sourceId, to_account_id: dest?.id || null, type: input.kind.toLowerCase(), amount: val,
-          currency: source?.currency || currency,
-          ...(dest ? { to_amount: dest.currency === source?.currency ? val : Number(input.toAmount || 0), exchange_rate: input.exchangeRate } : {}),
-          category: input.extra || (input.kind === "Transfer" ? "Transfer" : "Other"), title: input.name.trim(), description: input.name.trim(), note: input.note || "", date,
-        });
-      } else if (input.kind === "Due") await rest.apiCreate("dues", { person_name: input.name.trim(), amount: val, currency: input.currency || currency, paid_amount: 0, direction: input.extra === "Owed to me" ? "owed_to_me" : "i_owe", due_date: input.date || iso(30) });
-      else if (input.kind === "Bill") await rest.apiCreate("bills", { name: input.name.trim(), amount: val, currency: input.currency || accounts.find((a) => a.id === input.accountId)?.currency || currency, frequency: (input.extra || "Monthly").toLowerCase(), next_due_date: input.date || iso(7), account_id: input.accountId || accounts[0]?.id, status: "upcoming" });
-      else if (input.kind === "Goal") await rest.apiCreate("goals", { name: input.name.trim(), target_amount: val, current_amount: input.savedAmount || 0, currency: input.currency || currency, target_date: input.date || iso(365), priority: (input.priority || "Important").toLowerCase() });
-      else await rest.apiCreate("investments", { asset_name: input.name.trim(), type: assetDbType[input.extra] || "other", invested_amount: val, current_value: input.currentValue ?? val, currency: input.currency || currency, purchase_date: input.date || iso(0) });
-      await refreshCloud();
+    if (!input.name.trim() || !val || val <= 0) { showAlert("Check your entry", "Enter a name and an amount greater than zero."); return; }
+    const date = input.date || iso(0);
+    if (input.kind === "Expense" || input.kind === "Income" || input.kind === "Transfer") {
+      if (!accounts.length) throw new Error("Add an account before recording transactions.");
+      const sourceId = input.accountId || accounts[0].id;
+      const dest = input.kind === "Transfer" ? accounts.find((a) => a.id === input.toAccountId) : undefined;
+      if (input.kind === "Transfer" && !dest) throw new Error("A transfer needs two accounts. Add another account first.");
+      const source = accounts.find((a) => a.id === sourceId);
+      await rest.apiCreate("transactions", {
+        account_id: sourceId, to_account_id: dest?.id || null, type: input.kind.toLowerCase(), amount: val,
+        currency: source?.currency || currency,
+        ...(dest ? { to_amount: dest.currency === source?.currency ? val : Number(input.toAmount || 0), exchange_rate: input.exchangeRate } : {}),
+        category: input.extra || (input.kind === "Transfer" ? "Transfer" : "Other"), title: input.name.trim(), description: input.name.trim(), note: input.note || "", date,
+      });
+    } else if (input.kind === "Due") {
+      await rest.apiCreate("dues", {
+        person_name: input.name.trim(), amount: val, currency: input.currency || currency,
+        paid_amount: 0, direction: input.extra === "Owed to me" ? "owed_to_me" : "i_owe",
+        due_date: input.date || iso(30), note: input.note || "",
+      });
+    } else if (input.kind === "Bill") {
+      await rest.apiCreate("bills", {
+        name: input.name.trim(), amount: val,
+        currency: input.currency || accounts.find((a) => a.id === input.accountId)?.currency || currency,
+        category: input.category || "Bills",
+        frequency: (input.extra || "Monthly").toLowerCase(),
+        next_due_date: input.date || iso(7),
+        account_id: input.accountId || null,
+        reminder_days: input.reminderDays ?? 3,
+        status: "upcoming",
+      });
+    } else if (input.kind === "Goal") {
+      await rest.apiCreate("goals", {
+        name: input.name.trim(), target_amount: val, current_amount: input.savedAmount || 0,
+        currency: input.currency || currency, target_date: input.date || iso(365),
+        priority: (input.priority || "Important").toLowerCase(),
+      });
     } else {
-      const date = input.date || iso(0);
-      if (input.kind === "Expense" || input.kind === "Income" || input.kind === "Transfer") {
-        const kind = input.kind === "Income" ? "income" : input.kind === "Transfer" ? "transfer" : "expense";
-        setTx((x) => [{ id, title: input.name.trim(), category: input.extra || (kind === "transfer" ? "Transfer" : "Other"), amount: val, currency: accounts.find((a) => a.id === input.accountId)?.currency || currency, toAmount: input.toAmount, toCurrency: accounts.find((a) => a.id === input.toAccountId)?.currency, kind, date, accountId: input.accountId, toAccountId: input.toAccountId, toAccountName: accounts.find((a) => a.id === input.toAccountId)?.name }, ...x]);
-        if (kind !== "transfer") {
-          const accId = input.accountId || accounts[0]?.id;
-          setAccounts((a) => a.map((acc) => (acc.id === accId ? { ...acc, balance: acc.balance + (kind === "income" ? val : -val) } : acc)));
-        } else {
-          const src = input.accountId || accounts[0]?.id;
-          const dst = accounts.find((a) => a.id === input.toAccountId);
-          setAccounts((list) => list.map((acc) => acc.id === src ? { ...acc, balance: acc.balance - val } : dst && acc.id === dst.id ? { ...acc, balance: acc.balance + (dst.currency === accounts.find((a) => a.id === src)?.currency ? val : Number(input.toAmount || 0)) } : acc));
-        }
-      } else if (input.kind === "Due") setDues((x) => [{ id, person: input.name.trim(), amount: val, paid: 0, currency: input.currency || currency, direction: input.extra === "Owed to me" ? "owed_to_me" : "i_owe", date: input.date || iso(30) }, ...x]);
-      else if (input.kind === "Bill") setBills((x) => [{ id, name: input.name.trim(), amount: val, currency: input.currency || accounts.find((a) => a.id === input.accountId)?.currency || currency, category: "Bills", frequency: input.extra || "Monthly", date: input.date || iso(7), status: "Upcoming", accountId: input.accountId, reminderDays: input.reminderDays || 0 }, ...x]);
-      else if (input.kind === "Goal") setGoals((x) => [{ id, name: input.name.trim(), target: val, saved: input.savedAmount || 0, currency: input.currency || currency, date: input.date || iso(365), priority: input.priority || "Important" }, ...x]);
-      else setAssets((x) => [{ id, name: input.name.trim(), type: input.extra || "Mutual fund", invested: val, value: input.currentValue ?? val, currency: input.currency || currency }, ...x]);
+      await rest.apiCreate("investments", {
+        asset_name: input.name.trim(), type: assetDbType[input.extra] || input.extra || "other",
+        invested_amount: val, current_value: input.currentValue ?? val,
+        currency: input.currency || currency, purchase_date: input.date || iso(0),
+      });
     }
+    await refreshCloud();
     setQuickOpen(false);
     notify(`${input.kind} added`, `${input.name.trim()} · ${val.toLocaleString("en-IN")}`);
   });
 
   // ---------- spend ----------
   const deleteTx = (id: string) => guard(async () => {
-    if (cloud) { await rest.apiDelete("transactions", id); await refreshCloud(); } else setTx((x) => x.filter((t) => t.id !== id));
-    setSubpage(""); notify("Transaction deleted", "It has been removed from your history.");
+    await rest.apiDelete("transactions", id);
+    await refreshCloud();
+    setSubpage("");
+    notify("Transaction deleted", "It has been removed from your history.");
   });
-  const editTx = (id: string, patch: { title: string; amount: number; category: string; date: string; note: string; toAmount?: number; exchangeRate?: number }) => guard(async () => {
-    if (cloud) { await rest.apiUpdate("transactions", id, { title: patch.title, description: patch.title, note: patch.note, amount: patch.amount, category: patch.category, date: patch.date, to_amount: patch.toAmount, exchange_rate: patch.exchangeRate }); await refreshCloud(); }
-    else setTx((x) => x.map((t) => (t.id === id ? { ...t, ...patch } : t)));
-    setSubpage(""); notify("Transaction updated", patch.title);
+  const editTx = (id: string, patch: { title: string; kind?: Tx["kind"]; accountId?: string; toAccountId?: string | null; amount: number; currency?: string; category: string; date: string; note: string; toAmount?: number; exchangeRate?: number }) => guard(async () => {
+    await rest.apiUpdate("transactions", id, {
+      title: patch.title,
+      description: patch.title,
+      note: patch.note,
+      amount: patch.amount,
+      category: patch.category,
+      date: patch.date,
+      ...(patch.kind ? { type: patch.kind } : {}),
+      ...(patch.accountId ? { account_id: patch.accountId } : {}),
+      ...(patch.toAccountId !== undefined ? { to_account_id: patch.toAccountId } : {}),
+      ...(patch.currency ? { currency: patch.currency } : {}),
+      ...(patch.toAmount !== undefined ? { to_amount: patch.toAmount } : {}),
+      ...(patch.exchangeRate !== undefined ? { exchange_rate: patch.exchangeRate } : {}),
+    });
+    await refreshCloud();
+    setSubpage("");
+    notify("Transaction updated", patch.title);
   });
   const addAccount = (input: { name: string; type: string; balance: number; currency: string; institution_name?: string; account_mask?: string | null }) => guard(async () => {
-    if (cloud) { await rest.apiCreate("accounts", input); await refreshCloud(); }
-    else setAccounts((a) => [...a, { id: String(Date.now()), name: input.name, type: input.type, balance: input.balance, currency: input.currency, institutionName: input.institution_name || null, accountMask: input.account_mask || null }]);
+    await rest.apiCreate("accounts", input);
+    await refreshCloud();
     notify("Account added", `${input.name} · ${input.balance.toLocaleString("en-IN")}`);
   });
   const updateAccount = (id: string, input: { name: string; type: string; balance: number; currency: string; institution_name?: string; account_mask?: string | null }) => guard(async () => {
-    if (cloud) { await rest.apiUpdate("accounts", id, input); await refreshCloud(); }
-    else setAccounts((items) => items.map((account) => account.id === id ? { ...account, name: input.name, type: input.type, balance: input.balance, currency: input.currency, institutionName: input.institution_name ? input.institution_name : null, accountMask: input.account_mask || null } : account));
+    await rest.apiUpdate("accounts", id, input);
+    await refreshCloud();
     notify("Account updated", input.name);
   });
   const reconcileAccount = (id: string, actualBalance: number, note: string) => guard(async () => {
     if (!Number.isFinite(actualBalance)) throw new Error("Enter a valid actual balance.");
-    if (cloud) await rest.apiReconcileAccount(id, actualBalance, note.trim());
-    else setAccounts((items) => items.map((account) => account.id === id ? { ...account, balance: actualBalance } : account));
+    await rest.apiReconcileAccount(id, actualBalance, note.trim());
     await refreshCloud();
     notify("Balance reconciled", accounts.find((account) => account.id === id)?.name || "Account balance updated");
   });
   const removeAccount = (id: string) => guard(async () => {
     const account = accounts.find((item) => item.id === id);
-    if (cloud) { await rest.apiDelete("accounts", id); await refreshCloud(); }
-    else {
-      setAccounts((items) => items.filter((item) => item.id !== id));
-      setTx((items) => items.filter((item) => item.accountId !== id));
-      setBills((items) => items.map((bill) => bill.accountId === id ? { ...bill, accountId: undefined } : bill));
-    }
+    await rest.apiDelete("accounts", id);
+    await refreshCloud();
     notify("Account deleted", account?.name || "The account and its linked transactions were removed.");
   });
 
+  // ---------- categories ----------
+  const addCategory = (input: { name: string; type: "expense" | "income"; budget_limit?: number }) => guard(async () => {
+    await rest.apiCreate("categories", input);
+    await refreshCloud();
+    notify("Category added", input.name);
+  });
+  const editCategory = (id: string, patch: { name?: string; type?: string; budget_limit?: number }) => guard(async () => {
+    await rest.apiUpdate("categories", id, patch);
+    await refreshCloud();
+    notify("Category updated", patch.name || "Saved");
+  });
+  const deleteCategory = (id: string) => guard(async () => {
+    await rest.apiDelete("categories", id);
+    await refreshCloud();
+    notify("Category deleted", "Removed from your list.");
+  });
+
+  // ---------- connected sources ----------
+  const connectSource = (kind: "broker" | "card", provider: string, label?: string) => guard(async () => {
+    await rest.apiConnectSource(kind, provider, label);
+    await refreshCloud();
+    notify("Source connected", label || provider);
+  });
+  const disconnectSource = (id: string) => guard(async () => {
+    await rest.apiDisconnectSource(id);
+    await refreshCloud();
+    notify("Source disconnected", "Connection removed.");
+  });
+
   // ---------- due ----------
-  const payDue = (dueId: string, amount: number, note: string) => guard(async () => {
-    if (cloud) {
-      await rest.apiCreate("due_payments", { due_id: dueId, amount, currency: dues.find((d) => d.id === dueId)?.currency || currency, note, date: iso(0) });
-      await refreshCloud();
-    }
-    else {
-      setDues((list) => list.map((d) => (d.id === dueId ? { ...d, paid: d.paid + amount } : d)));
-      setDuePayments((p) => ({ ...p, [dueId]: [{ id: String(Date.now()), amount, currency: dues.find((d) => d.id === dueId)?.currency || currency, note, date: iso(0) }, ...(p[dueId] || [])] }));
-    }
+  const editDue = (id: string, patch: { person_name: string; amount: number; currency: string; direction: "i_owe" | "owed_to_me"; due_date: string; note: string }) => guard(async () => {
+    await rest.apiUpdate("dues", id, patch);
+    await refreshCloud();
+    setSelected((prev: any) => prev && prev.id === id ? { ...prev, person: patch.person_name, amount: patch.amount, currency: patch.currency, direction: patch.direction, date: patch.due_date, note: patch.note } : prev);
+    notify("Due updated", patch.person_name);
+  });
+  const payDue = (dueId: string, amount: number, note: string, date = iso(0)) => guard(async () => {
+    await rest.apiCreate("due_payments", { due_id: dueId, amount, currency: dues.find((d) => d.id === dueId)?.currency || currency, note, date });
+    await refreshCloud();
     notify("Payment recorded", `${amount.toLocaleString("en-IN")} logged against this due.`);
   });
+  const editDuePayment = (id: string, patch: { amount: number; note: string; date: string }) => guard(async () => {
+    await rest.apiUpdate("due_payments", id, patch);
+    await refreshCloud();
+    notify("Payment updated", "Due balance recalculated.");
+  });
+  const deleteDuePayment = (id: string) => guard(async () => {
+    await rest.apiDelete("due_payments", id);
+    await refreshCloud();
+    notify("Payment removed", "Due balance recalculated.");
+  });
   const deleteDue = (id: string) => guard(async () => {
-    if (cloud) { await rest.apiDelete("dues", id); await refreshCloud(); } else setDues((x) => x.filter((d) => d.id !== id));
-    setSubpage(""); notify("Due removed", "The record was deleted.");
+    await rest.apiDelete("dues", id);
+    await refreshCloud();
+    setSubpage("");
+    notify("Due removed", "The record was deleted.");
   });
 
   // ---------- invest ----------
   const updateAsset = (id: string, value: number) => guard(async () => {
-    if (cloud) { await rest.apiUpdate("investments", id, { current_value: value }); await refreshCloud(); }
-    else setAssets((a) => a.map((x) => (x.id === id ? { ...x, value } : x)));
+    await rest.apiUpdate("investments", id, { current_value: value });
+    await refreshCloud();
     notify("Portfolio refreshed", "Current value updated.");
   });
-  const deleteAsset = (id: string) => guard(async () => {
-    if (cloud) { await rest.apiDelete("investments", id); await refreshCloud(); } else setAssets((x) => x.filter((a) => a.id !== id));
-    setSubpage(""); notify("Investment removed", "The asset was deleted.");
+  const editAsset = (id: string, patch: { asset_name: string; type: string; currency: string; invested_amount: number; current_value: number; purchase_date?: string }) => guard(async () => {
+    await rest.apiUpdate("investments", id, patch);
+    await refreshCloud();
+    setSelected((prev: any) => prev && prev.id === id ? { ...prev, name: patch.asset_name, type: patch.type, currency: patch.currency, invested: patch.invested_amount, value: patch.current_value, purchaseDate: patch.purchase_date } : prev);
+    notify("Holding updated", patch.asset_name);
   });
-  const logInvestmentTx = (assetId: string, type: string, amount: number, date: string) => guard(async () => {
+  const deleteAsset = (id: string) => guard(async () => {
+    await rest.apiDelete("investments", id);
+    await refreshCloud();
+    setSubpage("");
+    notify("Investment removed", "The asset was deleted.");
+  });
+  const logInvestmentTx = (assetId: string, type: string, amount: number, date: string, note = "") => guard(async () => {
     const asset = assets.find((x) => x.id === assetId);
-    if (cloud) {
-      await rest.apiRecordInvestmentTransaction(assetId, { type, amount, currency: asset?.currency || currency, date });
-      await refreshCloud();
-    }
-    else {
-      setInvTx((m) => ({ ...m, [assetId]: [{ id: String(Date.now()), type, amount, currency: asset?.currency || currency, date }, ...(m[assetId] || [])] }));
-      setAssets((a) => a.map((x) => (x.id === assetId ? { ...x, invested: type === "sell" ? Math.max(0, x.invested - amount) : ["buy", "sip"].includes(type) ? x.invested + amount : x.invested, value: type === "sell" ? Math.max(0, x.value - amount) : ["buy", "sip"].includes(type) ? x.value + amount : x.value } : x)));
-    }
+    await rest.apiRecordInvestmentTransaction(assetId, { type, amount, currency: asset?.currency || currency, date, note });
+    await refreshCloud();
     notify("Investment activity logged", `${type.toUpperCase()} · ${amount.toLocaleString("en-IN")}`);
   });
 
   // ---------- goal ----------
-  const contributeGoal = (goalId: string, amount: number) => guard(async () => {
-    if (cloud) {
-      await rest.apiContributeGoal(goalId, amount, "", goals.find((g) => g.id === goalId)?.currency || currency);
-      await refreshCloud();
-    }
-    else setGoals((g) => g.map((x) => (x.id === goalId ? { ...x, saved: x.saved + amount } : x)));
+  const contributeGoal = (goalId: string, amount: number, note = "", date = iso(0)) => guard(async () => {
+    await rest.apiContributeGoal(goalId, amount, note, date);
+    await refreshCloud();
     notify("Contribution added", `${amount.toLocaleString("en-IN")} moved into your goal.`);
+  });
+  const editGoal = (id: string, patch: { name: string; target_amount: number; current_amount: number; currency: string; target_date: string; priority: string }) => guard(async () => {
+    await rest.apiUpdate("goals", id, { ...patch, priority: patch.priority.toLowerCase() });
+    await refreshCloud();
+    setSelected((prev: any) => prev && prev.id === id ? { ...prev, name: patch.name, target: patch.target_amount, saved: patch.current_amount, currency: patch.currency, date: patch.target_date, priority: (patch.priority.charAt(0).toUpperCase() + patch.priority.slice(1).toLowerCase()) as Priority } : prev);
+    notify("Goal updated", patch.name);
   });
   const cyclePriority = (goalId: string) => guard(async () => {
     const order: Priority[] = ["Essential", "Important", "Flexible"];
     const current = goals.find((g) => g.id === goalId);
     const next = order[(order.indexOf((current?.priority || "Important") as Priority) + 1) % 3];
-    if (cloud) { await rest.apiUpdate("goals", goalId, { priority: next.toLowerCase() }); await refreshCloud(); }
-    else setGoals((g) => g.map((x) => (x.id === goalId ? { ...x, priority: next } : x)));
+    await rest.apiUpdate("goals", goalId, { priority: next.toLowerCase() });
+    await refreshCloud();
   });
   const setPriority = (goalId: string, p: Priority) => guard(async () => {
-    if (cloud) { await rest.apiUpdate("goals", goalId, { priority: p.toLowerCase() }); await refreshCloud(); }
-    else setGoals((g) => g.map((x) => (x.id === goalId ? { ...x, priority: p } : x)));
+    await rest.apiUpdate("goals", goalId, { priority: p.toLowerCase() });
+    await refreshCloud();
     notify("Priority updated", `Plan recalculated — ${p.toLowerCase()} goals are funded first.`);
   });
   const deleteGoal = (id: string) => guard(async () => {
-    if (cloud) { await rest.apiDelete("goals", id); await refreshCloud(); } else setGoals((x) => x.filter((g) => g.id !== id));
-    setSubpage(""); notify("Goal deleted", "Planning analysis recalculated.");
+    await rest.apiDelete("goals", id);
+    await refreshCloud();
+    setSubpage("");
+    notify("Goal deleted", "Planning analysis recalculated.");
   });
 
   // ---------- bill ----------
-  const markBillPaid = (bill: Bill, amount: number, createExpense: boolean) => guard(async () => {
+  const markBillPaid = (bill: Bill, amount: number, createExpense: boolean, paidOn = iso(0), idempotencyKey?: string) => guard(async () => {
     if (billPaymentLocks.current.has(bill.id)) return;
     billPaymentLocks.current.add(bill.id);
     try {
-      if (cloud) {
-        const paidOn = iso(0);
-        await rest.apiPayBill(bill.id, {
-          due_date: bill.date, amount, paid_on: paidOn, create_expense: createExpense,
-          idempotency_key: `${bill.id}:${bill.date}:${Date.now()}`,
-        });
-        await refreshCloud();
-      } else {
-      const paidAlready = (billPayments[bill.id] || []).filter((p) => p.date === bill.date).reduce((sum, p) => sum + p.amount, 0);
-      const complete = paidAlready + amount >= bill.amount;
-      setBills((x) => x.map((b) => (b.id === bill.id ? { ...b, status: "Upcoming", date: complete ? nextBillDate(b.date, b.frequency) : b.date } : b)));
-      if (bill.accountId) setAccounts((a) => a.map((acc) => (acc.id === bill.accountId ? { ...acc, balance: acc.balance - amount } : acc)));
-      if (createExpense && bill.accountId) {
-        setTx((x) => [{ id: String(Date.now()), title: bill.name, category: "Bills", amount, currency: bill.currency, kind: "expense", date: iso(0), accountId: bill.accountId }, ...x]);
-      }
-      setBillPayments((m) => ({ ...m, [bill.id]: [{ id: String(Date.now()), amount, date: iso(0) }, ...(m[bill.id] || [])] }));
-      }
+      await rest.apiPayBill(bill.id, {
+        due_date: bill.date,
+        amount,
+        paid_on: paidOn,
+        create_expense: createExpense,
+        idempotency_key: idempotencyKey || `${bill.id}:${bill.date}:${paidOn}:${amount}`,
+      });
+      await refreshCloud();
       setSubpage("");
-      notify(amount >= bill.amount ? "Bill paid" : "Partial payment recorded", `${bill.name} · ${amount.toLocaleString("en-IN")} ${bill.currency} recorded.`);
+      notify(amount >= remainingBillAmount(bill) ? "Bill paid" : "Partial payment recorded", `${bill.name} · ${amount.toLocaleString("en-IN")} ${bill.currency} recorded.`);
     } finally {
       billPaymentLocks.current.delete(bill.id);
     }
   });
   const skipBillOccurrence = (bill: Bill) => guard(async () => {
-    if (cloud) await rest.apiSkipBill(bill.id, bill.date);
-    else setBills((items) => items.map((item) => item.id === bill.id ? { ...item, date: nextBillDate(item.date, item.frequency), status: "Upcoming" } : item));
+    await rest.apiSkipBill(bill.id, bill.date);
     await refreshCloud();
     setSubpage("");
     notify("Bill skipped", `${bill.name} · next occurrence scheduled`);
   });
   const editBill = (id: string, patch: Partial<Bill>) => guard(async () => {
-    if (cloud) { await rest.apiUpdate("bills", id, { name: patch.name, amount: patch.amount, frequency: patch.frequency?.toLowerCase(), next_due_date: patch.date, account_id: patch.accountId ?? null }); await refreshCloud(); }
-    else setBills((x) => x.map((b) => (b.id === id ? { ...b, ...patch } : b)));
-    setSubpage(""); notify("Bill updated", patch.name || "Recurring payment changed.");
+    await rest.apiUpdate("bills", id, {
+      ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.amount !== undefined ? { amount: patch.amount } : {}),
+      ...(patch.frequency !== undefined ? { frequency: patch.frequency.toLowerCase() } : {}),
+      ...(patch.date !== undefined ? { next_due_date: patch.date } : {}),
+      ...(patch.accountId !== undefined ? { account_id: patch.accountId || null } : {}),
+      ...(patch.category !== undefined ? { category: patch.category } : {}),
+      ...(patch.currency !== undefined ? { currency: patch.currency } : {}),
+      ...(patch.reminderDays !== undefined ? { reminder_days: patch.reminderDays } : {}),
+    });
+    await refreshCloud();
+    setSubpage("");
+    notify("Bill updated", patch.name || "Recurring payment changed.");
   });
   const deleteBill = (id: string) => guard(async () => {
-    if (cloud) { await rest.apiDelete("bills", id); await refreshCloud(); } else setBills((x) => x.filter((b) => b.id !== id));
-    setSubpage(""); notify("Bill removed", "The recurring payment was deleted.");
+    await rest.apiDelete("bills", id);
+    await refreshCloud();
+    setSubpage("");
+    notify("Bill removed", "The recurring payment was deleted.");
   });
 
   // ---------- system ----------
@@ -688,6 +913,9 @@ export function useAppEngine() {
     await rest.apiUpdateProfile({ theme: next });
     setThemeName(next);
   });
+  const toggleLocalTheme = () => {
+    setThemeName((t) => (t === "dark" ? "light" : "dark"));
+  };
   const changeCurrency = (c: string) => guard(async () => {
     await rest.apiUpdateProfile({ currency: c });
     setCurrency(c);
@@ -697,6 +925,16 @@ export function useAppEngine() {
     await refreshCloud();
     notify("Budget saved", `${input.category} · ${input.currency} ${input.amount}`);
   });
+  const editBudget = (id: string, patch: { amount?: number; rollover_enabled?: boolean }) => guard(async () => {
+    await rest.apiUpdate("budgets", id, patch);
+    await refreshCloud();
+    notify("Budget updated", "Monthly target updated.");
+  });
+  const deleteBudget = (id: string) => guard(async () => {
+    await rest.apiDelete("budgets", id);
+    await refreshCloud();
+    notify("Budget deleted", "Monthly limit removed.");
+  });
   const saveExchangeRate = (input: { from_currency: string; to_currency: string; rate: number; effective_on: string }) => guard(async () => {
     if (!/^[A-Z]{3}$/.test(input.from_currency) || !/^[A-Z]{3}$/.test(input.to_currency) || input.from_currency === input.to_currency || !(input.rate > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(input.effective_on)) {
       throw new Error("Enter two different currency codes, a positive rate, and a valid date.");
@@ -705,46 +943,62 @@ export function useAppEngine() {
     await refreshCloud();
     notify("Exchange rate saved", `1 ${input.from_currency} = ${input.rate} ${input.to_currency}`);
   });
+  const editExchangeRate = (id: string, patch: { from_currency: string; to_currency: string; rate: number; effective_on: string }) => guard(async () => {
+    await rest.apiUpdate("exchange_rates", id, patch);
+    await refreshCloud();
+    notify("Exchange rate updated", `1 ${patch.from_currency} = ${patch.rate} ${patch.to_currency}`);
+  });
+  const deleteExchangeRate = (id: string) => guard(async () => {
+    await rest.apiDelete("exchange_rates", id);
+    await refreshCloud();
+    notify("Exchange rate removed", "Conversion rate deleted.");
+  });
   const exportData = async () => {
-    if (!cloud) { Alert.alert("Supabase connection required", "Connect to the Supabase backed API before exporting financial data."); return; }
+    if (!cloud) { showAlert("Connection required", "Connect to the backend API before exporting financial data."); return; }
     const payload = JSON.stringify(await rest.apiSync(), null, 2);
     if (Platform.OS === "web") {
       try {
         const blob = new Blob([payload], { type: "application/json" });
         const url = URL.createObjectURL(blob);
-        const a = document.createElement("a"); a.href = url; a.download = "finance-copilot-export.json"; a.click();
+        const a = document.createElement("a"); a.href = url; a.download = "finsight-export.json"; a.click();
         URL.revokeObjectURL(url);
-      } catch { Alert.alert("Export", "Download blocked by the browser."); }
+      } catch { showAlert("Export", "Download blocked by the browser."); }
     } else {
-      await Share.share({ title: "FinSight data backup", message: payload });
+      await Share.share({ title: "Finsight data backup", message: payload });
     }
     notify("Data exported", Platform.OS === "web" ? "The JSON backup was downloaded." : "The JSON backup is ready in the share sheet.");
   };
   const exportTransactionsCsv = async () => {
-    if (!cloud) { Alert.alert("Connection required", "Sign in to export your transaction history."); return; }
+    if (!cloud) { showAlert("Connection required", "Sign in to export your transaction history."); return; }
     const rows = await rest.apiSync();
     const quote = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`;
     const columns = ["date", "type", "amount", "currency", "category", "description", "account_id", "to_account_id", "to_amount", "to_currency", "exchange_rate", "note"];
-    const lines = [columns.join(","), ...(rows.transactions || []).map((tx: any) => columns.map((key) => quote(tx[key])).join(","))];
+    const lines = [columns.join(","), ...(rows.transactions || []).map((t: any) => columns.map((key) => quote(t[key])).join(","))];
     const csv = lines.join("\n");
     if (Platform.OS === "web") {
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a"); a.href = url; a.download = "finsight-transactions.csv"; a.click(); URL.revokeObjectURL(url);
-    } else await Share.share({ title: "FinSight transactions CSV", message: csv });
+    } else await Share.share({ title: "Finsight transactions CSV", message: csv });
     notify("Transactions exported", "The CSV contains each transaction's original currency.");
   };
+
   return {
-    cloud, profile, profileLoaded, authMode, setAuthMode, authBusy, authError, setAuthError, authInfo, setAuthInfo, authEmail, setAuthEmail,
-    refreshCloud, syncing,
-    tab, setTab: selectTab, subpage, backLabel: subpageHistory.current[subpageHistory.current.length - 1] || tab, setSubpage, goBack, selected, setSelected, quickOpen, setQuickOpen, quickThoughtSeed, setQuickThoughtSeed, openQuickAdd, moreOpen, setMoreOpen, toast, setToast, notifications, setNotifications,
-    currency, themeName, accounts, tx, dues, duePayments, assets, invTx, goals, bills, billPayments, billOccurrences, budgets, categories, monthlyIncome, monthlyIncomeCurrency,
-    reconciliations, exchangeRates, importBatches, offline, balance, balanceByCurrency, convertedBalanceTotal, missingBalanceCurrencies,
+    cloud, profile, profileLoaded, authMode, setAuthMode, authBusy, authError, setAuthError, authErrorCode, authRetryAfter, authInfo, setAuthInfo, authEmail, setAuthEmail, deletionPending,
+    refreshCloud, syncing, confirmModal, setConfirmModal, openConfirm, showAlert,
+    tab, setTab: selectTab, subpage, backLabel: subpageHistory.current[subpageHistory.current.length - 1] || tab, setSubpage, goBack, selected, setSelected, quickOpen, setQuickOpen, quickThoughtSeed, setQuickThoughtSeed, openQuickAdd, moreOpen, setMoreOpen, toast, setToast,
+    smartAlerts, unreadAlertCount, readAlertIds, markAlertRead, markAllAlertsRead,
+    currency, themeName, accounts, tx, dues, duePayments, assets, invTx, goals, goalContributions, bills, billPayments, billOccurrences, remainingBillAmount, budgets, categories, monthlyIncome, monthlyIncomeCurrency,
+    reconciliations, exchangeRates, importBatches, connectedSources, subscription, setSubscription, offline, balance, balanceByCurrency, convertedBalanceTotal, missingBalanceCurrencies,
     monthCurrencyTotals, convertedMonthSummary, rateFor, convertToBase, budgetProgress, budgetAlerts, spendByAccount, spent, income, catTotals, categoryCurrencySpent, owe, owed, investedTotal, portfolioValue, monthlyBills, availableSavings, dueThisWeek, dueThisWeekByCurrency, overdueBills,
-    signUp, signIn, resetPassword, resendVerification, logout, deleteAccount,
-    quickAdd, deleteTx, editTx, addAccount, updateAccount, reconcileAccount, removeAccount, payDue, deleteDue, updateAsset, deleteAsset, logInvestmentTx,
-    contributeGoal, cyclePriority, setPriority, deleteGoal, markBillPaid, skipBillOccurrence, editBill, deleteBill,
-    toggleTheme, changeCurrency, saveBudget, saveExchangeRate, exportData, exportTransactionsCsv, notify, updateProfile, updateMonthlyIncome,
+    signUp, signIn, cancelAccountDeletion, resetPassword, resendVerification, logout, deleteAccount,
+    quickAdd, deleteTx, editTx, addAccount, updateAccount, reconcileAccount, removeAccount,
+    addCategory, editCategory, deleteCategory, connectSource, disconnectSource,
+    editDue, payDue, editDuePayment, deleteDuePayment, deleteDue,
+    updateAsset, editAsset, deleteAsset, logInvestmentTx,
+    contributeGoal, editGoal, cyclePriority, setPriority, deleteGoal,
+    markBillPaid, skipBillOccurrence, editBill, deleteBill,
+    toggleTheme, toggleLocalTheme, changeCurrency, saveBudget, editBudget, deleteBudget, saveExchangeRate, editExchangeRate, deleteExchangeRate, exportData, exportTransactionsCsv, notify, updateProfile, updateMonthlyIncome,
   };
 }
 

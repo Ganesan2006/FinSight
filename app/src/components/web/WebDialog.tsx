@@ -1,6 +1,6 @@
-// Cross-platform accessible modal: uses native HTML <dialog> top-layer API on web
-// (with closedby="any", scroll containment, @starting-style & [data-closing] fallback)
-// and React Native Modal on Android/iOS.
+// Cross-platform accessible modal + confirmation dialog:
+// Uses native HTML <dialog> top-layer API on web (with closedby="any", scroll containment,
+// @starting-style & [data-closing] fallback) and React Native Modal on Android/iOS.
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { BlurView } from "expo-blur";
@@ -149,10 +149,11 @@ export function AdaptiveDialog({ visible, onClose, title, subtitle, ctx, childre
                   id={titleId}
                   style={{
                     margin: 0,
-                    fontSize: 18,
-                    fontWeight: 700,
-                    color: ctx.T.text,
-                    lineHeight: "24px",
+                    fontSize: 20,
+                    fontFamily: '"Alata", sans-serif',
+                    fontWeight: 400,
+                    color: ctx.T.onSurface,
+                    lineHeight: "26px",
                   }}
                 >
                   {title}
@@ -168,10 +169,10 @@ export function AdaptiveDialog({ visible, onClose, title, subtitle, ctx, childre
                 style={{
                   width: 34,
                   height: 34,
-                  borderRadius: 12,
-                  border: `1px solid ${ctx.T.edge}`,
-                  background: ctx.T.glassTint,
-                  color: ctx.T.text,
+                  borderRadius: 9999,
+                  border: `1px solid ${ctx.T.outlineVariant}`,
+                  background: ctx.T.surfaceContainerLow,
+                  color: ctx.T.onSurface,
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -179,7 +180,7 @@ export function AdaptiveDialog({ visible, onClose, title, subtitle, ctx, childre
                   flexShrink: 0,
                 }}
               >
-                <X size={16} color={ctx.T.text} />
+                <X size={16} color={ctx.T.onSurface} />
               </ButtonTag>
             </View>
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
@@ -200,10 +201,10 @@ export function AdaptiveDialog({ visible, onClose, title, subtitle, ctx, childre
           {!!subtitle && <Text style={ctx.s.meta}>{subtitle}</Text>}
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel={`Close ${title}`} onPress={onClose} hitSlop={10}>
-          <X size={18} color={ctx.T.text} />
+          <X color={ctx.T.onSurface} size={18} />
         </Pressable>
       </View>
-      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+      <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         {children}
       </ScrollView>
     </>
@@ -222,6 +223,61 @@ export function AdaptiveDialog({ visible, onClose, title, subtitle, ctx, childre
         )}
       </View>
     </Modal>
+  );
+}
+
+export interface ConfirmOption {
+  label: string;
+  onPress: () => unknown | Promise<unknown>;
+  tone?: "primary" | "danger" | "neutral";
+}
+
+export interface ConfirmDialogProps {
+  visible: boolean;
+  onClose: () => void;
+  title: string;
+  message: string;
+  ctx: Ctx;
+  actions: ConfirmOption[];
+}
+
+export function ConfirmDialog({ visible, onClose, title, message, ctx, actions }: ConfirmDialogProps) {
+  return (
+    <AdaptiveDialog visible={visible} onClose={onClose} title={title} ctx={ctx} maxWidth={420}>
+      <Text style={[ctx.s.meta, { lineHeight: 20, color: ctx.T.onSurfaceVariant, marginBottom: 16 }]}>
+        {message}
+      </Text>
+      <View style={{ gap: 8 }}>
+        {actions.map((action) => {
+          const isDanger = action.tone === "danger";
+          const isPrimary = action.tone === "primary";
+          return (
+            <Pressable
+              key={action.label}
+              accessibilityRole="button"
+              onPress={() => {
+                onClose();
+                void action.onPress();
+              }}
+              style={[
+                isPrimary ? ctx.s.save : isDanger ? ctx.s.deleteButton : ctx.s.ghostBtn,
+                { marginTop: 0 },
+              ]}
+            >
+              <Text
+                style={{
+                  fontWeight: "600",
+                  fontSize: 14,
+                  color: isPrimary ? ctx.T.onPrimary : isDanger ? ctx.T.onErrorContainer : ctx.T.onSurface,
+                }}
+              >
+                {action.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </AdaptiveDialog>
   );
 }
 

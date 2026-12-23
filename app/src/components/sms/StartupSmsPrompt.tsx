@@ -6,7 +6,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { FileSpreadsheet, MessageSquareText, ShieldCheck, Sparkles } from "lucide-react-native";
 import type { Engine } from "../../lib/engine";
 import type { Ctx } from "../glass/primitives";
-import { Field, PrimaryButton } from "../glass/primitives";
+import { DateField, Field, PrimaryButton } from "../glass/primitives";
 import { AdaptiveDialog } from "../web/WebDialog";
 import { IosShortcutBridgeCard, SmsReviewList, useSmsImportFlow } from "./SmsImportPanel";
 import * as rest from "../../lib/restClient";
@@ -18,6 +18,7 @@ import {
   getSmsPendingReview,
   saveSmsLastTimestamp,
 } from "../../lib/smsBackgroundState";
+import { RADII } from "../../theme/glass";
 
 const SNOOZE_KEY = "finsight.sms.prompt.snoozeDate";
 const STARTUP_DELAY_MS = 1500;
@@ -26,6 +27,8 @@ export function StartupSmsPrompt({ E, ctx }: { E: Engine; ctx: Ctx }) {
   const [visible, setVisible] = useState(false);
   const [pasteMode, setPasteMode] = useState(false);
   const [pastedSms, setPastedSms] = useState("");
+  const [pastedSender, setPastedSender] = useState("MANUAL-SMS");
+  const [pastedDate, setPastedDate] = useState(ctx.iso());
   const shownForSession = useRef(false);
   const flow = useSmsImportFlow(E);
 
@@ -116,22 +119,22 @@ export function StartupSmsPrompt({ E, ctx }: { E: Engine; ctx: Ctx }) {
           alignItems: "center",
           gap: 10,
           padding: 12,
-          borderRadius: 14,
+          borderRadius: RADII.default,
           borderWidth: 1,
           borderColor: ctx.T.edgeStrong,
-          backgroundColor: ctx.T.glassEmerald,
+          backgroundColor: ctx.T.surfaceContainerLow,
           marginBottom: 12,
         }}
       >
         <View style={ctx.s.rowIcon}>
-          <MessageSquareText size={16} color={ctx.T.link} />
+          <MessageSquareText size={16} color={ctx.T.onPrimaryContainer} />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={ctx.s.title}>Explicit, review-first SMS parsing</Text>
-          <Text style={[ctx.s.meta, { marginTop: 3, lineHeight: 15 }]}>
+          <Text style={[ctx.s.meta, { marginTop: 3, lineHeight: 17 }]}>
             {isAndroid
               ? "Nothing is read until you tap below. Regex filters up to 100 recent SMS for completed transactions, and you review every match before saving."
-              : "Automatic SMS inbox access is Android-only. On this device, paste payment SMS text to preview parsing or import a CSV."}
+              : "Automatic SMS inbox access is Android-only. On this device, paste up to 100 payment SMS alerts to preview parsing or import a CSV."}
           </Text>
         </View>
       </View>
@@ -157,18 +160,26 @@ export function StartupSmsPrompt({ E, ctx }: { E: Engine; ctx: Ctx }) {
             <View style={{ marginTop: 4 }}>
               <Field
                 ctx={ctx}
-                label="Paste one or more payment SMS alerts (separate multiple with a blank line)"
+                label="Paste payment SMS alerts (blank line between multiple)"
                 value={pastedSms}
                 onChangeText={setPastedSms}
                 multiline
                 placeholder="e.g. Spent INR 450.00 on HDFC Bank Card XX5352 at Starbucks on 29-11-26."
               />
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <Field ctx={ctx} label="Sender (optional)" value={pastedSender} onChangeText={setPastedSender} placeholder="HDFCBK" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <DateField ctx={ctx} label="Message date" value={pastedDate} onChangeText={setPastedDate} />
+                </View>
+              </View>
               <PrimaryButton
                 ctx={ctx}
                 label={flow.smsBusy ? "Parsing SMS…" : "Preview parsed transactions"}
                 loading={flow.smsBusy}
                 disabled={flow.smsBusy || !E.cloud || !pastedSms.trim()}
-                onPress={() => { void flow.parsePastedSms(pastedSms); }}
+                onPress={() => { void flow.parsePastedSms(pastedSms, pastedSender, pastedDate); }}
               />
             </View>
           )}
@@ -181,7 +192,7 @@ export function StartupSmsPrompt({ E, ctx }: { E: Engine; ctx: Ctx }) {
             }}
           >
             <FileSpreadsheet size={15} color={ctx.T.link} />
-            <Text style={{ color: ctx.T.link, fontSize: 11, fontWeight: "700" }}>Open CSV import instead</Text>
+            <Text style={{ color: ctx.T.onSurface, fontSize: 12, fontWeight: "600" }}>Open CSV import instead</Text>
           </Pressable>
         </>
       )}
@@ -200,6 +211,8 @@ export function StartupSmsPrompt({ E, ctx }: { E: Engine; ctx: Ctx }) {
         smsCandidates={flow.smsCandidates}
         setSmsCandidates={flow.setSmsCandidates}
         smsScanSummary={flow.smsScanSummary}
+        hasRetryableSms={flow.hasRetryableSms}
+        retryFailedJob={flow.retryFailedJob}
         hasMoreOlderSms={flow.hasMoreOlderSms}
         scanOlderSms={flow.scanOlderSms}
         dismissCandidates={flow.dismissCandidates}
