@@ -1,12 +1,17 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import type { Kind, Tx } from "../lib/engine";
+import { localIsoDate } from "./format";
+import type { Kind, Tx } from "./engine";
 
 export interface ParsedThought {
   kind: Kind;
   name: string;
+  merchant?: string;
   amount: string;
   extra: string;
   currency?: string;
+  date?: string;
+  tags?: string[];
+  accountIdHint?: string;
   confidence: "high" | "partial";
 }
 
@@ -45,7 +50,10 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
  * Parses a natural-language financial thought (e.g., "Coffee 180", "Maya owes me 1.5k",
  * "Netflix bill 649 monthly") into structured Quick Add fields.
  */
-export function parseUserThought(raw: string): ParsedThought | null {
+export function parseUserThought(
+  raw: string,
+  accounts: Array<{ id: string; name: string; institutionName?: string | null; accountMask?: string | null }> = [],
+): ParsedThought | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
@@ -64,6 +72,44 @@ export function parseUserThought(raw: string): ParsedThought | null {
         working = working.split(sym).join(" ");
         break;
       }
+    }
+  }
+
+  let detectedDate: string | undefined;
+  if (/\byesterday\b/i.test(working)) {
+    detectedDate = localIsoDate(-1);
+    working = working.replace(/\byesterday\b/gi, " ");
+  } else if (/\btoday\b/i.test(working)) {
+    detectedDate = localIsoDate(0);
+    working = working.replace(/\btoday\b/gi, " ");
+  }
+
+  const tags: string[] = [];
+  working = working.replace(/#([a-zA-Z0-9_-]{2,30})/g, (_, tag) => {
+    tags.push(tag.toLowerCase());
+    return " ";
+  });
+
+  // Match account hint from user's accounts (e.g. "using HDFC account", "from SBI")
+  let accountIdHint: string | undefined;
+  const lowerRaw = trimmed.toLowerCase();
+  for (const acc of accounts) {
+    const accName = acc.name.trim().toLowerCase();
+    const inst = (acc.institutionName || "").trim().toLowerCase();
+    const firstWord = accName.split(/\s+/)[0];
+    if (
+      (accName && lowerRaw.includes(accName))
+      || (inst && inst.length >= 3 && lowerRaw.includes(inst))
+      || (firstWord && firstWord.length >= 3 && new RegExp(`\\b${firstWord.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(trimmed))
+      || (acc.accountMask && trimmed.includes(acc.accountMask))
+    ) {
+      accountIdHint = acc.id;
+      const escapedAcc = acc.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      working = working.replace(new RegExp(`\\b${escapedAcc}\\b`, "gi"), " ");
+      if (firstWord.length >= 3) {
+        working = working.replace(new RegExp(`\\b${firstWord.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "gi"), " ");
+      }
+      break;
     }
   }
 
@@ -123,7 +169,7 @@ export function parseUserThought(raw: string): ParsedThought | null {
 
   // Clean filler phrases for a crisp title
   const cleanedName = working
-    .replace(/\b(paid for|paid|spent on|spent|bought|received|earned|owes me|owed to me|i owe|owe|borrowed|lent|bill|goal|save for|invest in|invest|transfer|weekly|monthly|quarterly|yearly|for|on|at|to|from)\b/gi, " ")
+    .replace(/\b(paid for|paid|spent on|spent|bought|received|earned|owes me|owed to me|i owe|owe|borrowed|lent|bill|goal|save for|invest in|invest|transfer|weekly|monthly|quarterly|yearly|using|via|account|bank|card|for|on|at|to|from)\b/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
 
@@ -134,9 +180,13 @@ export function parseUserThought(raw: string): ParsedThought | null {
   return {
     kind,
     name: finalName,
+    merchant: finalName,
     amount,
     extra,
     currency: detectedCurrency,
+    date: detectedDate,
+    tags,
+    accountIdHint,
     confidence: amount && finalName ? "high" : "partial",
   };
 }

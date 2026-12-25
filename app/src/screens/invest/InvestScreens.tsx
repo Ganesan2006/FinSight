@@ -13,12 +13,15 @@ import {
   AmountField, Badge, Bar, Chips, DateField, EmptyState, Field, GhostButton, Glass, Header, PrimaryButton, Row, Section,
 } from "../../components/glass/primitives";
 import { Asset } from "../../lib/engine";
+import { computeInvestmentPerformance } from "../../lib/financeEngine";
+import { AllocationBarChart } from "../../components/charts/FinanceCharts";
 import { TYPOGRAPHY } from "../../theme/glass";
 
-const ASSET_TYPES = ["Mutual fund", "Stocks", "Gold", "FD", "Crypto", "Real estate", "PPF"];
+const ASSET_TYPES = ["Mutual fund", "Stocks", "ETF", "Gold", "FD", "Crypto", "Real estate", "PPF"];
 const DB_TYPE_OPTIONS: Array<{ db: string; label: string }> = [
   { db: "mutual_funds", label: "Mutual fund" },
   { db: "stocks", label: "Stocks" },
+  { db: "etf", label: "ETF" },
   { db: "gold", label: "Gold" },
   { db: "fd", label: "FD" },
   { db: "crypto", label: "Crypto" },
@@ -30,8 +33,13 @@ const formatAssetType = (raw: string) =>
 const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "SGD"];
 
 export function InvestTab({ E, ctx }: ScreenProps) {
+  const perf = useMemo(
+    () => computeInvestmentPerformance(E.assets, E.invTx, E.currency, E.rateFor),
+    [E.assets, E.invTx, E.currency, E.exchangeRates],
+  );
   const gain = E.portfolioValue - E.investedTotal;
   const gainPct = E.investedTotal ? (gain / E.investedTotal) * 100 : 0;
+  const hasBrokerFeed = E.connectedSources.some((s) => s.kind === "broker" && s.status === "active");
   const valueByCurrency = Object.values(E.assets.reduce((totals: Record<string, { currency: string; invested: number; value: number }>, asset) => {
     const item = totals[asset.currency] || (totals[asset.currency] = { currency: asset.currency, invested: 0, value: 0 });
     item.invested += asset.invested; item.value += asset.value;
@@ -62,13 +70,24 @@ export function InvestTab({ E, ctx }: ScreenProps) {
                 </Text>
               </View>
             </View>
-            <Text adjustsFontSizeToFit numberOfLines={1} style={ctx.s.big}>{ctx.money(E.portfolioValue)}</Text>
-            <View style={[ctx.s.herotop, { paddingTop: 10, borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.22)" }]}>
-              <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>Invested {ctx.money(E.investedTotal)}</Text>
+            <Text adjustsFontSizeToFit numberOfLines={1} style={ctx.s.big}>{E.privacyHideBalances ? "••••••" : ctx.money(E.portfolioValue)}</Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, marginTop: 6 }}>
+              <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>
+                Unrealized: {E.privacyHideBalances ? "••••" : `${perf.unrealizedPnL >= 0 ? "+" : "−"}${ctx.money(Math.abs(perf.unrealizedPnL))}`}
+              </Text>
+              <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>
+                Realized / Div: {E.privacyHideBalances ? "••••" : `${perf.realizedPnL >= 0 ? "+" : "−"}${ctx.money(Math.abs(perf.realizedPnL))}`}
+              </Text>
+            </View>
+            <View style={[ctx.s.herotop, { paddingTop: 10, marginTop: 8, borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.22)" }]}>
+              <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>Invested {E.privacyHideBalances ? "••••" : ctx.money(E.investedTotal)}</Text>
               <Pressable accessibilityRole="button" onPress={() => E.setSubpage("Portfolio breakdown")}>
                 <Text style={[TYPOGRAPHY.labelLg, { color: ctx.T.heroText }]}>Breakdown</Text>
               </Pressable>
             </View>
+            <Text style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 6 }]}>
+              Valuation source: {hasBrokerFeed ? "Authorized broker snapshot + manual entries" : "Manual valuations · live broker prices not connected"}
+            </Text>
             {valueByCurrency.filter((item) => item.currency !== E.currency).map((item) => (
               <Text key={item.currency} style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 4 }]}>{item.currency}: {ctx.money(item.value, item.currency)} value · {ctx.money(item.invested, item.currency)} invested</Text>
             ))}
@@ -79,6 +98,19 @@ export function InvestTab({ E, ctx }: ScreenProps) {
 
           <Section ctx={ctx} title="Asset breakdown" right="Net worth" onPress={() => E.setSubpage("Portfolio breakdown")} />
           <Glass ctx={ctx} style={ctx.s.card}>
+            {byType.length > 0 && (
+              <View style={{ marginBottom: 12 }}>
+                <AllocationBarChart
+                  ctx={ctx}
+                  items={byType.map(([type, v]) => ({
+                    key: type,
+                    label: formatAssetType(type),
+                    amount: v.value,
+                    sharePct: E.portfolioValue > 0 ? (v.value / E.portfolioValue) * 100 : 0,
+                  }))}
+                />
+              </View>
+            )}
             {byType.length ? byType.map(([type, v]) => (
               <Pressable key={type} style={ctx.s.row} onPress={() => E.setSubpage("Portfolio breakdown")}>
                 <View style={ctx.s.rowIcon}><Coins size={15} color={ctx.T.onPrimaryContainer} /></View>
@@ -104,8 +136,8 @@ export function InvestTab({ E, ctx }: ScreenProps) {
               const g = a.value - a.invested;
               return (
                 <Row
-                  key={a.id} ctx={ctx} title={a.name} sub={`${formatAssetType(a.type)} · invested ${ctx.money(a.invested, a.currency)}`}
-                  amount={ctx.money(a.value, a.currency)}
+                  key={a.id} ctx={ctx} title={a.name} sub={`${formatAssetType(a.type)} · Manual price · cost ${ctx.money(a.invested, a.currency)}`}
+                  amount={E.privacyHideBalances ? "••••" : ctx.money(a.value, a.currency)}
                   color={g >= 0 ? ctx.T.link : ctx.T.error} icon={TrendingUp}
                   right={<Badge ctx={ctx} label={`${g >= 0 ? "+" : ""}${a.invested ? ((g / a.invested) * 100).toFixed(1) : "0"}%`} tone={g >= 0 ? "primary" : "error"} />}
                   onPress={() => { E.setSelected(a); E.setSubpage("Investment detail"); }}

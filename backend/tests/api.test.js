@@ -49,6 +49,10 @@ const mockDb = {
     return [];
   },
   listImportBatches: async () => [],
+  listAuditLogs: async () => [{ id: "aud-1", event_type: "login_success", metadata: {}, created_at: "2026-12-25T10:00:00Z" }],
+  listNetWorthSnapshots: async () => [],
+  upsertNetWorthSnapshot: async (_userId, row) => ({ id: "nw-1", ...row }),
+  upsertProfile: async (userId, patch) => ({ id: userId, ...patch }),
   listDuePaymentsForDue: async () => (mockState.dueHasPayments ? [{ id: "p1", amount: 100 }] : []),
   findProfile: async () => ({ id: USER_ID, full_name: "Alice", email: "a@b.com", phone_number: "+919999999999" }),
   insert: async (table, row) => ({ id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", ...row, table }),
@@ -279,4 +283,99 @@ test("account deletion purger suppresses repeated transient DNS errors without c
     console.warn = origWarn;
     console.error = origError;
   }
+});
+
+test("sanitizeServerError hides internal schema details and preserves domain errors", () => {
+  const { sanitizeServerError } = require("../core/errors");
+  const origErr = console.error;
+  console.error = () => {};
+  try {
+    const leaked = sanitizeServerError(new Error('column profiles.theme does not exist'));
+    assert.equal(leaked, "An unexpected server error occurred. Please try again.");
+    const domain = sanitizeServerError(new Error("Enter an amount greater than zero."));
+    assert.equal(domain, "Enter an amount greater than zero.");
+  } finally {
+    console.error = origErr;
+  }
+});
+
+test("POST /api/auth/logout-all increments token version and GET /api/security/audit-logs returns logs", async () => {
+  await withServer(async (baseUrl) => {
+    const logoutRes = await fetch(`${baseUrl}/api/auth/logout-all`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+    assert.equal(logoutRes.status, 200);
+    assert.deepEqual(await logoutRes.json(), { ok: true });
+
+    const logsRes = await fetch(`${baseUrl}/api/security/audit-logs`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+    assert.equal(logsRes.status, 200);
+    const logs = await logsRes.json();
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0].event_type, "login_success");
+  });
+});
+
+test("POST /api/backup/export and POST /api/backup/restore support passphrase encryption & checksum verification", async () => {
+  await withServer(async (baseUrl) => {
+    const expRes = await fetch(`${baseUrl}/api/backup/export`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+      body: JSON.stringify({ passphrase: "strong-test-passphrase" }),
+    });
+    assert.equal(expRes.status, 200);
+    const envelope = await expRes.json();
+    assert.equal(envelope.encrypted, true);
+    assert.equal(typeof envelope.checksum, "string");
+
+    // Wrong passphrase rejected
+    const badRes = await fetch(`${baseUrl}/api/backup/restore`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+      body: JSON.stringify({ backup: envelope, passphrase: "wrong-password", confirm: false }),
+    });
+    assert.equal(badRes.status, 400);
+
+    // Valid passphrase preview succeeds cleanly
+    const previewRes = await fetch(`${baseUrl}/api/backup/restore`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+      body: JSON.stringify({ backup: envelope, passphrase: "strong-test-passphrase", confirm: false }),
+    });
+    assert.equal(previewRes.status, 200);
+    const preview = await previewRes.json();
+    assert.equal(preview.preview, true);
+
+    // Tampered checksum rejected
+    const tampered = { ...envelope, checksum: "0".repeat(64) };
+    const tamperRes = await fetch(`${baseUrl}/api/backup/restore`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+      body: JSON.stringify({ backup: tampered, passphrase: "strong-test-passphrase", confirm: false }),
+    });
+    assert.equal(tamperRes.status, 400);
+  });
+});
+
+test("POST /api/transactions/check-duplicate and POST /api/net-worth/snapshots validate and return results", async () => {
+  await withServer(async (baseUrl) => {
+    const dupRes = await fetch(`${baseUrl}/api/transactions/check-duplicate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+      body: JSON.stringify({ amount: 12, type: "expense", date: "2026-12-10", description: "Lunch" }),
+    });
+    assert.equal(dupRes.status, 200);
+    const dupJson = await dupRes.json();
+    assert.ok(Array.isArray(dupJson.potentialDuplicates));
+    assert.ok(dupJson.potentialDuplicates.length >= 1);
+
+    const snapRes = await fetch(`${baseUrl}/api/net-worth/snapshots`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+      body: JSON.stringify({ snapshot_date: "2026-12-25", currency: "INR", total_assets: 100000, total_liabilities: 20000, net_worth: 80000 }),
+    });
+    assert.equal(snapRes.status, 200);
+  });
 });

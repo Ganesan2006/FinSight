@@ -100,11 +100,14 @@ async function listTransactionPage(userId, filters = {}) {
   if (filters.type) query = query.eq("type", filters.type);
   if (filters.category) query = query.eq("category", filters.category);
   if (filters.source) query = query.eq("source", filters.source);
+  if (filters.status) query = query.eq("status", filters.status);
+  if (filters.merchant) query = query.ilike("merchant", `%${String(filters.merchant).trim().slice(0, 80)}%`);
+  if (filters.tag) query = query.contains("tags", [String(filters.tag).trim().slice(0, 40)]);
   const ors = [];
   if (filters.accountId) ors.push(`or(account_id.eq.${filters.accountId},to_account_id.eq.${filters.accountId})`);
   if (filters.search) {
     const safe = String(filters.search).replace(/[\\%_,().'\"\[\]]/g, " ").trim().slice(0, 80);
-    if (safe) ors.push(`or(description.ilike.%${safe}%,category.ilike.%${safe}%)`);
+    if (safe) ors.push(`or(description.ilike.%${safe}%,category.ilike.%${safe}%,merchant.ilike.%${safe}%)`);
   }
   if (ors.length === 1) query = query.or(ors[0].slice(3, -1));
   else if (ors.length > 1) query = query.or(`and(${ors.join(",")})`);
@@ -176,7 +179,7 @@ async function getPreviousBudgetCarryIn(userId, category, currency, previousStar
   if (!prior?.rollover_enabled) return 0;
 
   const [{ data: txs, error: txErr }, { data: payments, error: payErr }, { data: bills, error: billErr }] = await Promise.all([
-    sb.from("transactions").select("amount").eq("user_id", userId).eq("type", "expense").eq("category", category).eq("currency", currency).gte("date", previousStart).lt("date", previousEnd),
+    sb.from("transactions").select("amount").eq("user_id", userId).eq("type", "expense").eq("category", category).eq("currency", currency).neq("status", "pending").gte("date", previousStart).lt("date", previousEnd),
     sb.from("bill_payments").select("bill_id,amount").eq("user_id", userId).is("transaction_id", null).eq("currency", currency).gte("date", previousStart).lt("date", previousEnd),
     sb.from("bills").select("id").eq("user_id", userId).eq("category", category),
   ]);
@@ -223,10 +226,63 @@ async function findProfile(userId) {
   if (error) throw makeDbError(error);
   return data;
 }
+const OPTIONAL_PROFILE_COLS = [
+  "theme",
+  "onboarding_completed",
+  "ai_assistant_enabled",
+  "biometric_lock_enabled",
+  "privacy_hide_balances",
+  "monthly_income_currency",
+];
+
 async function upsertProfile(userId, patch) {
   const existing = await findProfile(userId);
-  if (existing) return update("profiles", userId, patch);
-  return insert("profiles", { id: userId, ...patch });
+  const tryWrite = async (payload) => (existing ? update("profiles", userId, payload) : insert("profiles", { id: userId, ...payload }));
+  try {
+    return await tryWrite(patch);
+  } catch (err) {
+    const msg = String(err?.message || "");
+    if (!/column|schema cache/i.test(msg)) throw err;
+    const safePatch = { ...patch };
+    let stripped = false;
+    for (const col of OPTIONAL_PROFILE_COLS) {
+      if (Object.prototype.hasOwnProperty.call(safePatch, col) && msg.includes(col)) {
+        delete safePatch[col];
+        stripped = true;
+      }
+    }
+    if (!stripped) {
+      for (const col of OPTIONAL_PROFILE_COLS) delete safePatch[col];
+    }
+    console.warn("[db] profiles optional column fallback triggered; run latest Supabase migrations:", msg);
+    if (existing && Object.keys(safePatch).length === 0) return existing;
+    return tryWrite(safePatch);
+  }
+}
+
+async function listSafeOptional(table, userId, orderCol = "created_at", ascending = false, limit = 100) {
+  try {
+    const { data, error } = await sb.from(table).select("*").eq("user_id", userId).order(orderCol, { ascending }).limit(limit);
+    if (error) {
+      if (/relation .* does not exist|schema cache/i.test(error.message || "")) return [];
+      throw makeDbError(error);
+    }
+    return data || [];
+  } catch {
+    return [];
+  }
+}
+
+async function listAuditLogs(userId, limit = 50) {
+  return listSafeOptional("security_audit_logs", userId, "created_at", false, limit);
+}
+
+async function listNetWorthSnapshots(userId) {
+  return listSafeOptional("net_worth_snapshots", userId, "snapshot_date", true, 365);
+}
+
+async function upsertNetWorthSnapshot(userId, snapshot) {
+  return upsert("net_worth_snapshots", { user_id: userId, ...snapshot }, "user_id,snapshot_date");
 }
 
 module.exports = {
@@ -234,4 +290,5 @@ module.exports = {
   list, listTransactionPage, insert, upsert, update, remove, byId, rpc,
   findUserByEmail, findUserByToken, createUser, findProfile, upsertProfile, getSubscription, saveSubscription, purgeDueAccounts,
   listImportBatches, listDuePaymentsForDue, getPreviousBudgetCarryIn,
+  listSafeOptional, listAuditLogs, listNetWorthSnapshots, upsertNetWorthSnapshot,
 };

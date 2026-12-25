@@ -11,14 +11,15 @@ import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import {
   ArrowLeftRight, BarChart3, Bell, ChevronLeft, CircleHelp, CreditCard, Eye, EyeOff, FileText, Gauge,
-  Globe, HandCoins, Landmark, Lock, Mail, Moon, Plus, Receipt, Search, Settings, Sparkles, Sun,
+  Globe, HandCoins, Landmark, Lock, Mail, Moon, Plus, Receipt, Search, Settings, ShieldCheck, Sparkles, Sun,
   Tags, Target, TrendingUp, Wallet, X, Zap,
 } from "lucide-react-native";
 import { Badge, Chips, Ctx, DateField, Field, GhostButton, Glass } from "./src/components/glass/primitives";
 import { FinsightLogo } from "./src/components/ui/FinsightLogo";
 import { AdaptiveDialog, ConfirmDialog } from "./src/components/web/WebDialog";
-import { WebSpinner } from "./src/components/web/WebSpinner";
 import { StartupSmsPrompt } from "./src/components/sms/StartupSmsPrompt";
+import { OnboardingFlow } from "./src/components/onboarding/OnboardingFlow";
+import { BiometricLockGate } from "./src/components/security/BiometricLockGate";
 import { FONT_FAMILY, getLayoutInfo, makeGlassStyles, PALETTE, PURE_WHITE, RADII, themes, TYPOGRAPHY } from "./src/theme/glass";
 import { formatAccountLabel, formatCurrency, localIsoDate } from "./src/lib/format";
 import { useAppEngine, Engine, Tab } from "./src/lib/engine";
@@ -30,6 +31,8 @@ import { AddInvestmentScreen, InvestTab, InvestmentDetailScreen, PortfolioBreakd
 import { AddGoalScreen, GoalConflictScreen, GoalDetailScreen, GoalPriorityScreen, GoalScenarioScreen, GoalTab } from "./src/screens/goal/GoalScreens";
 import { AddBillScreen, BillDetailScreen, BillTab } from "./src/screens/bill/BillScreens";
 import { BudgetsScreen, DataScreen, ExchangeRatesScreen, HelpScreen, NotificationsScreen, ReportsScreen, SearchScreen, SettingsScreen, SubscriptionScreen } from "./src/screens/system/SystemScreens";
+import { NetWorthScreen } from "./src/screens/analytics/NetWorthScreen";
+import { HealthScoreScreen } from "./src/screens/analytics/HealthScoreScreen";
 
 const iso = localIsoDate;
 const fmtDate = (d: string) => {
@@ -93,6 +96,8 @@ const MORE_GROUPS: Array<{ heading: string; items: Array<{ key: string; title: s
       { key: "Categories", title: "Categories", desc: "Spending & income tags", icon: Tags, tab: "Spend" },
       { key: "Spending pace", title: "Spending pace", desc: "Monthly budgets & rollover", icon: Gauge, tab: "Spend" },
       { key: "Reports", title: "Reports", desc: "Cashflow & monthly insights", icon: BarChart3, tab: "Spend" },
+      { key: "Net worth", title: "Net worth", desc: "Assets minus liabilities", icon: Landmark, tab: "Spend" },
+      { key: "Financial health", title: "Financial health", desc: "0–100 financial wellness score", icon: ShieldCheck, tab: "Spend" },
       { key: "Exchange rates", title: "Exchange rates", desc: "Manual conversion rates", icon: Globe, tab: "Spend" },
       { key: "Portfolio breakdown", title: "Portfolio breakdown", desc: "Allocation & net worth", icon: TrendingUp, tab: "Invest" },
       { key: "Goal conflict analysis", title: "Goal planner", desc: "Priorities & what-if scenarios", icon: Sparkles, tab: "Goal" },
@@ -115,6 +120,8 @@ const DESKTOP_TOOLS_LINKS = [
   { key: "Categories", title: "Categories", icon: Tags, tab: "Spend" },
   { key: "Spending pace", title: "Spending pace", icon: Gauge, tab: "Spend" },
   { key: "Reports", title: "Reports", icon: BarChart3, tab: "Spend" },
+  { key: "Net worth", title: "Net worth", icon: Landmark, tab: "Spend" },
+  { key: "Financial health", title: "Financial health", icon: ShieldCheck, tab: "Spend" },
 ];
 
 const DESKTOP_WORKSPACE_LINKS = [
@@ -240,17 +247,7 @@ function AppRoot() {
   }, [E.moreOpen, E.quickOpen, E.subpage, E.tab, E.goBack, E.setTab, E.setMoreOpen, E.setQuickOpen]);
 
   if (!E.profileLoaded) {
-    return (
-      <SafeAreaView style={ctx.s.safe} edges={["top", "left", "right"]}>
-        <View style={[ctx.s.bg, { justifyContent: "center", alignItems: "center", gap: 14 }]}>
-          <AmbientOrbs ctx={ctx} />
-          <FinsightLogo size={68} theme={E.themeName} animated />
-          <Text style={[TYPOGRAPHY.headlineMd, { color: ctx.T.onSurface }]}>Finsight</Text>
-          <WebSpinner label="Loading your workspace" color={PALETTE.emeraldPrimary} />
-          <Text style={ctx.s.sub}>Loading your workspace…</Text>
-        </View>
-      </SafeAreaView>
-    );
+    return <SafeAreaView style={ctx.s.safe} edges={["top", "left", "right"]} />;
   }
 
   if (!E.profile?.fullName) return <AuthGate E={E} ctx={ctx} />;
@@ -297,6 +294,8 @@ function AppRoot() {
       case "Export data": return <DataScreen {...props} />;
       case "Exchange rates": return <ExchangeRatesScreen {...props} />;
       case "Reports": return <ReportsScreen {...props} />;
+      case "Net worth": return <NetWorthScreen {...props} />;
+      case "Financial health": return <HealthScoreScreen {...props} />;
       case "Spending pace": return <BudgetsScreen {...props} />;
       case "Help & support": return <HelpScreen {...props} />;
       default: return null;
@@ -394,7 +393,8 @@ function AppRoot() {
   };
 
   return (
-    <SafeAreaView style={ctx.s.safe} edges={["top", "left", "right"]}>
+    <BiometricLockGate ctx={ctx} enabled={E.biometricLockEnabled} onSignOut={() => void E.logout()}>
+      <SafeAreaView style={ctx.s.safe} edges={["top", "left", "right"]}>
         <StatusBar barStyle={ctx.T.name === "dark" ? "light-content" : "dark-content"} backgroundColor="transparent" translucent />
         <View style={ctx.s.bg}>
           <AmbientOrbs ctx={ctx} />
@@ -737,10 +737,14 @@ function AppRoot() {
           {/* Quick Add modal with live Thought Catcher */}
           <QuickAddSheet E={E} ctx={ctx} />
 
+          {/* First-time onboarding */}
+          <OnboardingFlow ctx={ctx} e={E} visible={!E.onboardingCompleted && Boolean(E.profile?.fullName)} onDone={() => E.setOnboardingCompleted(true)} />
+
           {/* Startup SMS parsing prompt */}
           <StartupSmsPrompt E={E} ctx={ctx} />
         </View>
       </SafeAreaView>
+    </BiometricLockGate>
   );
 }
 
@@ -777,11 +781,13 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
   const [receivedAmount, setReceivedAmount] = useState("");
   const [date, setDate] = useState(ctx.iso());
   const [note, setNote] = useState("");
+  const [merchant, setMerchant] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
   const [moreOpen, setMoreOpen] = useState(false);
   const [restoredDraft, setRestoredDraft] = useState(false);
 
   const frequentThoughts = useMemo(() => buildFrequentThoughts(E.tx).slice(0, 3), [E.tx]);
-  const parsedThought = useMemo(() => parseUserThought(thought), [thought]);
+  const parsedThought = useMemo(() => parseUserThought(thought, E.accounts), [thought, E.accounts]);
 
   const expenseCats = useMemo(() => {
     const fromDb = E.categories.filter((c) => c.type === "expense").map((c) => c.name);
@@ -836,13 +842,17 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
 
   const applyThoughtText = (text: string) => {
     setThought(text);
-    const parsed = parseUserThought(text);
+    const parsed = parseUserThought(text, E.accounts);
     if (!parsed) return;
     setKind(parsed.kind);
     if (parsed.name) setName(parsed.name);
     if (parsed.amount) setAmount(parsed.amount);
     if (parsed.extra) setExtra(parsed.extra);
     if (parsed.currency) setCurrency(parsed.currency);
+    if (parsed.accountIdHint) setSourceId(parsed.accountIdHint);
+    if (parsed.date) setDate(parsed.date);
+    setMerchant(parsed.merchant || "");
+    setTags(parsed.tags || []);
   };
 
   const clearFields = () => {
@@ -853,6 +863,8 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
     setExtra("");
     setReceivedAmount("");
     setNote("");
+    setMerchant("");
+    setTags([]);
     setDate(ctx.iso());
     setMoreOpen(false);
     setRestoredDraft(false);
@@ -883,6 +895,8 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
       toAmount: Number(receivedAmount) || undefined,
       exchangeRate: sourceAccount && destinationAccount && destinationAccount.currency !== sourceAccount.currency && Number(receivedAmount) > 0 ? Number(receivedAmount) / Number(amount) : undefined,
       currency: amountCurrency,
+      merchant,
+      tags,
       category: kind === "Bill" ? "Bills & Utilities" : undefined,
     });
     clearFields();

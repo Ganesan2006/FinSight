@@ -3,6 +3,8 @@ const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
 const db = require("../db");
 const { sign, requireAuth, requireSupabaseSql } = require("../core/auth");
+const { sanitizeServerError } = require("../core/errors");
+const { logSecurityEvent } = require("../service/audit.service");
 const { rateLimit } = require("../service/rate-limit.service");
 const { sendAuthEmail, verifyEmailHtml, passwordResetEmail, publicApiUrl, hasEmailConfig } = require("../service/auth-email.service");
 
@@ -66,7 +68,7 @@ router.post("/auth/register", registrationLimit, requireSupabaseSql, async (req,
     }
     res.status(201).json({ verificationRequired: true });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: sanitizeServerError(e, "Could not create your account.") });
   }
 });
 
@@ -79,6 +81,7 @@ router.post("/auth/login", loginIpLimit, loginLimit, requireSupabaseSql, async (
     }
     const user = await db.findUserByEmail(email);
     if (!user || !await bcrypt.compare(password, user.password_hash || "")) {
+      if (user?.id) await logSecurityEvent(user.id, "login_failed", {}, req);
       return res.status(401).json({ error: "Email or password is incorrect." });
     }
     if (!user.email_verified_at) return res.status(403).json({ code: "EMAIL_NOT_VERIFIED", error: "Verify your email before signing in. Check your inbox or request a new verification link." });
@@ -87,9 +90,10 @@ router.post("/auth/login", loginIpLimit, loginLimit, requireSupabaseSql, async (
     }
     if (user.deletion_requested_at) await db.update("users", user.id, { deletion_requested_at: null, deletion_scheduled_at: null });
     const profile = await db.findProfile(user.id);
+    await logSecurityEvent(user.id, "login_success", {}, req);
     res.json({ token: sign(user), user: { id: user.id, fullName: profile?.full_name || user.full_name, email: user.email, phone: profile?.phone_number || "" } });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: sanitizeServerError(e, "Could not sign in.") });
   }
 });
 
@@ -167,7 +171,26 @@ router.post("/auth/password-reset/confirm", recoveryIpLimit, resetConfirmLimit, 
     });
     if (!completed) return res.status(400).json({ error: "This reset link is invalid or expired. Request another link." });
     res.json({ ok: true });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  } catch (e) { res.status(500).json({ error: sanitizeServerError(e) }); }
+});
+
+router.post("/auth/logout-all", requireSupabaseSql, requireAuth, async (req, res) => {
+  try {
+    const nextVer = Number(req.authUser?.auth_token_version || 0) + 1;
+    await db.update("users", req.user.sub, { auth_token_version: nextVer });
+    await logSecurityEvent(req.user.sub, "logout_all_devices", {}, req);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: sanitizeServerError(e, "Could not revoke active sessions.") });
+  }
+});
+
+router.get("/security/audit-logs", requireSupabaseSql, requireAuth, async (req, res) => {
+  try {
+    res.json(await db.listAuditLogs(req.user.sub, 50));
+  } catch (e) {
+    res.status(500).json({ error: sanitizeServerError(e, "Could not load security activity.") });
+  }
 });
 
 router.get("/auth/me", requireSupabaseSql, requireAuth, async (req, res) => {
@@ -181,8 +204,9 @@ router.delete("/account", requireSupabaseSql, requireAuth, async (req, res) => {
     const now = new Date();
     const scheduled = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
     await db.update("users", req.user.sub, { deletion_requested_at: now.toISOString(), deletion_scheduled_at: scheduled.toISOString() });
+    await logSecurityEvent(req.user.sub, "account_deletion_scheduled", { scheduledAt: scheduled.toISOString() }, req);
     res.json({ ok: true, deletionScheduledAt: scheduled.toISOString(), recoveryDays: 7 });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  } catch (e) { res.status(500).json({ error: sanitizeServerError(e, "Could not schedule deletion.") }); }
 });
 
 router.post("/account-deletion/cancel", requireSupabaseSql, requireAuth, async (req, res) => {
@@ -192,8 +216,9 @@ router.post("/account-deletion/cancel", requireSupabaseSql, requireAuth, async (
       return res.status(410).json({ error: "The account recovery period has ended." });
     }
     await db.update("users", req.user.sub, { deletion_requested_at: null, deletion_scheduled_at: null });
+    await logSecurityEvent(req.user.sub, "account_deletion_cancelled", {}, req);
     res.json({ ok: true });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  } catch (e) { res.status(500).json({ error: sanitizeServerError(e, "Could not cancel scheduled deletion.") }); }
 });
 
 module.exports = router;

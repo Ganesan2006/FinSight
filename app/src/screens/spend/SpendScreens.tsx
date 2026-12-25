@@ -6,14 +6,16 @@ import { Image, Pressable, Text, TextInput, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import {
   AlertTriangle, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, CheckCircle2, ChevronRight,
-  CreditCard, Landmark, Pencil, Plus, Search, SlidersHorizontal, Sparkles, Tags, Trash2, Wallet, Zap,
+  CreditCard, Landmark, Pencil, Plus, Search, ShieldCheck, SlidersHorizontal, Sparkles, Tags, Trash2, Wallet, Zap,
 } from "lucide-react-native";
 import { ScreenProps } from "../types";
 import {
   Accordion, AmountField, Badge, Bar, Chips, DateField, EmptyState, Field, GhostButton, Glass, Header, PrimaryButton, Row, Section,
 } from "../../components/glass/primitives";
+import { CashflowTrendChart } from "../../components/charts/FinanceCharts";
 import { AdaptiveDialog } from "../../components/web/WebDialog";
 import { Tx } from "../../lib/engine";
+import { computeFinancialHealthScore, computeNetWorth, computePeriodMetrics, TimeframeKey } from "../../lib/financeEngine";
 import { formatAccountLabel } from "../../lib/format";
 import * as rest from "../../lib/restClient";
 import { buildFrequentThoughts } from "../../lib/thoughtCatcher";
@@ -55,10 +57,12 @@ export function SpendTab({ E, ctx }: ScreenProps) {
   const [accountBreakdownOpen, setAccountBreakdownOpen] = useState(false);
   const [expandedCurrency, setExpandedCurrency] = useState<string | null>(null);
   const [expandedAccountId, setExpandedAccountId] = useState<string | null>(null);
+  const [timeframe, setTimeframe] = useState<TimeframeKey>("month");
   const first = E.profile?.fullName.trim().split(/\s+/)[0];
   const now = new Date();
   const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const monthName = now.toLocaleDateString("en-IN", { month: "long" });
+  const maskMoney = (amount: number, curr?: string) => (E.privacyHideBalances ? "••••••" : ctx.money(amount, curr));
   const spendCurrencies = [...new Set([
     ...E.monthCurrencyTotals.map((item) => item.currency),
     ...E.accounts.map((account) => account.currency),
@@ -70,8 +74,47 @@ export function SpendTab({ E, ctx }: ScreenProps) {
     setExpandedAccountId(null);
   };
   const frequentThoughts = useMemo(() => buildFrequentThoughts(E.tx), [E.tx]);
-  const netFlow = E.income - E.spent;
-  const savingsPct = E.income > 0 ? Math.round((netFlow / E.income) * 100) : 0;
+
+  const period = useMemo(
+    () => computePeriodMetrics(E.tx, timeframe, E.currency, E.rateFor, { referenceDate: now, fallbackMonthlyIncome: E.income }),
+    [E.tx, timeframe, E.currency, E.exchangeRates, E.income],
+  );
+  const nw = useMemo(
+    () => computeNetWorth(E.accounts, E.assets, E.dues, E.tx, E.currency, E.rateFor, E.netWorthSnapshots),
+    [E.accounts, E.assets, E.dues, E.tx, E.currency, E.exchangeRates, E.netWorthSnapshots],
+  );
+  const health = useMemo(
+    () =>
+      computeFinancialHealthScore({
+        monthlyIncome: timeframe === "month" ? period.income : E.income,
+        monthlySpent: timeframe === "month" ? period.spent : E.spent,
+        monthlyBills: E.monthlyBills,
+        availableCash: nw.availableCashAndBank,
+        totalAssets: nw.totalAssets,
+        totalLiabilities: nw.totalLiabilities,
+        budgets: E.budgetProgress,
+        goals: E.goals,
+        baseCurrency: E.currency,
+      }),
+    [period, timeframe, E.income, E.spent, E.monthlyBills, nw, E.budgetProgress, E.goals, E.currency],
+  );
+
+  const netFlow = timeframe === "month" ? E.income - E.spent : period.savings;
+  const periodIncome = timeframe === "month" ? E.income : period.income;
+  const periodSpent = timeframe === "month" ? E.spent : period.spent;
+  const savingsPct = periodIncome > 0 ? Math.round((netFlow / periodIncome) * 100) : 0;
+  const activeGoalCount = E.goals.filter((g) => !g.isCompleted).length;
+  const totalGoalSaved = E.goals.reduce((s, g) => s + g.saved, 0);
+  const totalGoalTarget = E.goals.reduce((s, g) => s + Math.max(0, g.target), 0);
+  const goalPct = totalGoalTarget > 0 ? Math.round((totalGoalSaved / totalGoalTarget) * 100) : 0;
+  const timeframeLabel: Record<TimeframeKey, string> = {
+    day: "TODAY",
+    week: "THIS WEEK",
+    month: monthName.toUpperCase(),
+    quarter: "THIS QUARTER",
+    year: "THIS YEAR",
+    custom: "RANGE",
+  };
 
   const thoughtCard = (
     <Glass ctx={ctx} tone="low" style={{ marginBottom: 14 }}>
@@ -151,52 +194,67 @@ export function SpendTab({ E, ctx }: ScreenProps) {
       </View>
       {Object.entries(E.balanceByCurrency).length ? (
         <>
-          <Text adjustsFontSizeToFit numberOfLines={1} style={ctx.s.big}>{ctx.money(E.balance, E.currency)}</Text>
+          <Text adjustsFontSizeToFit numberOfLines={1} style={ctx.s.big}>{maskMoney(E.balance, E.currency)}</Text>
           {Object.entries(E.balanceByCurrency).filter(([code]) => code !== E.currency).length > 0 && (
             <Text style={[TYPOGRAPHY.monoMd, { color: ctx.T.heroText }]}>
-              {Object.entries(E.balanceByCurrency).filter(([code]) => code !== E.currency).map(([code, val]) => `${ctx.money(val, code)} ${code}`).join(" · ")}
+              {Object.entries(E.balanceByCurrency).filter(([code]) => code !== E.currency).map(([code, val]) => `${maskMoney(val, code)} ${code}`).join(" · ")}
             </Text>
           )}
         </>
       ) : (
-        <Text adjustsFontSizeToFit numberOfLines={1} style={ctx.s.big}>{ctx.money(0, E.currency)}</Text>
+        <Text adjustsFontSizeToFit numberOfLines={1} style={ctx.s.big}>{maskMoney(0, E.currency)}</Text>
       )}
       {E.convertedBalanceTotal !== null && Object.keys(E.balanceByCurrency).length > 1 && (
-        <Text style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 6 }]}>Combined estimate: {ctx.money(E.convertedBalanceTotal, E.currency)} using saved rates</Text>
+        <Text style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 6 }]}>Combined estimate: {maskMoney(E.convertedBalanceTotal, E.currency)} using saved rates</Text>
       )}
       {!!E.missingBalanceCurrencies.length && (
         <Text style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 4 }]}>Add rates for {E.missingBalanceCurrencies.join(", ")} to combine currencies</Text>
       )}
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => E.setSubpage("Net worth")}
+        style={{ marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.18)", flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}
+      >
+        <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>
+          Net worth: <Text style={{ color: ctx.T.heroText, fontWeight: "700" }}>{maskMoney(nw.netWorth, E.currency)}</Text>
+        </Text>
+        <Text style={[TYPOGRAPHY.labelSm, { color: ctx.T.heroText }]}>Assets vs Debt →</Text>
+      </Pressable>
     </LinearGradient>
   );
 
   const spentCard = (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Monthly spending total ${ctx.money(E.spent, E.currency)}. Tap to view breakdown by account.`}
+      accessibilityLabel={`Period spending total ${maskMoney(periodSpent, E.currency)}. Tap to view breakdown by account.`}
       onPress={toggleAccountBreakdown}
     >
       <Glass ctx={ctx} style={{ marginBottom: 12 }}>
         <View style={[ctx.s.herotop, { alignItems: "center" }]}>
-          <Text style={[TYPOGRAPHY.labelSm, { color: ctx.T.onSurfaceVariant }]}>{`SPENT IN ${monthName.toUpperCase()} · ${E.currency}`}</Text>
+          <Text style={[TYPOGRAPHY.labelSm, { color: ctx.T.onSurfaceVariant }]}>{`SPENT · ${timeframeLabel[timeframe]} · ${E.currency}`}</Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
             <Text style={ctx.s.link}>{accountBreakdownOpen ? "Hide breakdown" : "By account"}</Text>
             <ChevronRight size={15} color={ctx.T.link} style={{ transform: [{ rotate: accountBreakdownOpen ? "90deg" : "0deg" }] }} />
           </View>
         </View>
         <Text adjustsFontSizeToFit numberOfLines={1} style={[TYPOGRAPHY.headlineLg, { color: ctx.T.onSurface, fontFamily: FONT_FAMILY.mono, fontVariant: ["tabular-nums"], marginTop: 6 }]}>
-          {ctx.money(E.spent, E.currency)}
+          {maskMoney(periodSpent, E.currency)}
         </Text>
+        {period.pendingCount > 0 && (
+          <Text style={[ctx.s.meta, { marginTop: 4, color: ctx.T.warning }]}>
+            {period.pendingCount} pending transaction(s) ({maskMoney(period.pendingExpenseTotal, E.currency)}) excluded from finalized spending
+          </Text>
+        )}
         {!ctx.layout.isDesktop && (
           <View style={{ flexDirection: "row", gap: 16, marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: ctx.T.divider }}>
             <View style={{ flex: 1 }}>
               <Text style={ctx.s.meta}>Income</Text>
-              <Text style={[ctx.s.value, { color: ctx.T.link, marginTop: 2 }]}>{ctx.money(E.income, E.currency)}</Text>
+              <Text style={[ctx.s.value, { color: ctx.T.link, marginTop: 2 }]}>{maskMoney(periodIncome, E.currency)}</Text>
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={ctx.s.meta}>Net flow</Text>
+              <Text style={ctx.s.meta}>Savings / Flow</Text>
               <Text style={[ctx.s.value, { color: netFlow >= 0 ? ctx.T.link : ctx.T.error, marginTop: 2 }]}>
-                {netFlow >= 0 ? "+" : "−"}{ctx.money(Math.abs(netFlow), E.currency)}{E.income > 0 ? ` (${savingsPct}%)` : ""}
+                {netFlow >= 0 ? "+" : "−"}{maskMoney(Math.abs(netFlow), E.currency)}{periodIncome > 0 ? ` (${savingsPct}%)` : ""}
               </Text>
             </View>
           </View>
@@ -273,6 +331,13 @@ export function SpendTab({ E, ctx }: ScreenProps) {
       {onboardingCard}
       {E.accounts.length > 0 && thoughtCard}
 
+      <Chips
+        ctx={ctx}
+        options={["Day", "Week", "Month", "Quarter", "Year"]}
+        value={cap(timeframe)}
+        onChange={(val) => setTimeframe(val.toLowerCase() as TimeframeKey)}
+      />
+
       {ctx.layout.isDesktop ? (
         <>
           {/* Desktop 3-Column Metrics Grid */}
@@ -280,11 +345,11 @@ export function SpendTab({ E, ctx }: ScreenProps) {
             <View style={{ flex: 1 }}>{balanceHero}</View>
             <View style={{ flex: 1 }}>{spentCard}</View>
             <Glass ctx={ctx} style={{ flex: 1, marginBottom: 12, justifyContent: "space-between" }}>
-              <Text style={[TYPOGRAPHY.labelSm, { color: ctx.T.onSurfaceVariant }]}>{`MONTHLY NET FLOW · ${E.currency}`}</Text>
+              <Text style={[TYPOGRAPHY.labelSm, { color: ctx.T.onSurfaceVariant }]}>{`NET CASH FLOW · ${timeframeLabel[timeframe]}`}</Text>
               <Text style={[TYPOGRAPHY.headlineLg, { color: netFlow >= 0 ? ctx.T.link : ctx.T.error, fontFamily: FONT_FAMILY.mono, fontVariant: ["tabular-nums"], marginVertical: 6 }]}>
-                {netFlow >= 0 ? "+" : "−"}{ctx.money(Math.abs(netFlow), E.currency)}
+                {netFlow >= 0 ? "+" : "−"}{maskMoney(Math.abs(netFlow), E.currency)}
               </Text>
-              <Text style={ctx.s.meta}>Income {ctx.money(E.income, E.currency)} · {E.income > 0 ? `${savingsPct}% saved` : "Add income"}</Text>
+              <Text style={ctx.s.meta}>Income {maskMoney(periodIncome, E.currency)} · {periodIncome > 0 ? `${savingsPct}% savings rate` : "Add income"}</Text>
             </Glass>
           </View>
           {spendingTreeCard}
@@ -298,18 +363,58 @@ export function SpendTab({ E, ctx }: ScreenProps) {
       )}
 
       <View style={ctx.s.bentoRow}>
+        <Pressable accessibilityRole="button" onPress={() => E.setSubpage("Financial health")} style={ctx.s.bentoCol}>
+          <Glass ctx={ctx} style={{ marginBottom: 12 }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <ShieldCheck size={16} color={ctx.T.link} />
+                <Text style={ctx.s.title}>Financial Health</Text>
+              </View>
+              <Badge ctx={ctx} tone={health.score >= 75 ? "success" : health.score >= 50 ? "warning" : "error"} label={`${health.score}/100 · ${health.grade}`} />
+            </View>
+            <Text style={[ctx.s.meta, { marginTop: 6 }]} numberOfLines={2}>
+              {health.recommendations[0] || "All five financial pillars look balanced."}
+            </Text>
+          </Glass>
+        </Pressable>
+
+        <Pressable accessibilityRole="button" onPress={() => E.setSubpage("Net worth")} style={ctx.s.bentoCol}>
+          <Glass ctx={ctx} style={{ marginBottom: 12 }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Landmark size={16} color={ctx.T.link} />
+                <Text style={ctx.s.title}>Net Worth & Debt</Text>
+              </View>
+              <Badge ctx={ctx} tone={nw.netWorth >= 0 ? "success" : "error"} label={maskMoney(nw.netWorth, nw.currency)} />
+            </View>
+            <Text style={[ctx.s.meta, { marginTop: 6 }]} numberOfLines={2}>
+              Assets {maskMoney(nw.totalAssets, nw.currency)} · Liabilities {maskMoney(nw.totalLiabilities, nw.currency)}
+            </Text>
+          </Glass>
+        </Pressable>
+      </View>
+
+      <Section ctx={ctx} title="Cash flow trend" right="Reports" onPress={() => E.setSubpage("Reports")} />
+      <Glass ctx={ctx} style={{ marginBottom: 14 }}>
+        <CashflowTrendChart
+          ctx={ctx}
+          data={period.trendSeries.map((s) => ({ key: s.label, label: s.label, income: s.income, expense: s.spent }))}
+        />
+      </Glass>
+
+      <View style={ctx.s.bentoRow}>
         <View style={ctx.s.bentoCol}>
           <Section ctx={ctx} title="Top categories" right="Manage" onPress={() => E.setSubpage("Categories")} />
           <Glass ctx={ctx} style={ctx.s.card}>
-            {E.catTotals.length ? E.catTotals.slice(0, 5).map(([n, v], i) => (
+            {(period.categoryTotals.length ? period.categoryTotals : E.catTotals).length ? (period.categoryTotals.length ? period.categoryTotals : E.catTotals).slice(0, 5).map(([n, v], i) => (
               <View key={n} style={ctx.s.cat}>
                 <View style={ctx.s.herotop}>
                   <Text style={ctx.s.title}>{n}</Text>
-                  <Text style={ctx.s.value}>{ctx.money(v)} · {Math.round(E.categoryCurrencySpent ? (v / E.categoryCurrencySpent) * 100 : 0)}%</Text>
+                  <Text style={ctx.s.value}>{maskMoney(v)} · {Math.round(periodSpent ? (v / periodSpent) * 100 : 0)}%</Text>
                 </View>
-                <Bar ctx={ctx} value={E.categoryCurrencySpent ? (v / E.categoryCurrencySpent) * 100 : 0} color={i % 2 === 0 ? ctx.T.primary : ctx.T.onSurface} />
+                <Bar ctx={ctx} value={periodSpent ? (v / periodSpent) * 100 : 0} color={i % 2 === 0 ? ctx.T.primary : ctx.T.onSurface} />
               </View>
-            )) : <EmptyState ctx={ctx} text="No spending recorded this month yet." />}
+            )) : <EmptyState ctx={ctx} text="No spending recorded in this period yet." />}
           </Glass>
         </View>
 
@@ -321,6 +426,32 @@ export function SpendTab({ E, ctx }: ScreenProps) {
           </Glass>
         </View>
       </View>
+
+      <Section ctx={ctx} title="Wealth & obligations snapshot" right="Net worth" onPress={() => E.setSubpage("Net worth")} />
+      <View style={ctx.s.bentoRow}>
+        <Pressable accessibilityRole="button" onPress={() => E.setTab("Bill")} style={ctx.s.bentoCol}>
+          <Glass ctx={ctx} style={{ marginBottom: 12 }}>
+            <Text style={ctx.s.title}>Upcoming Bills & Loans</Text>
+            <Text style={[ctx.s.meta, { marginTop: 4 }]}>
+              Due within 7 days: {maskMoney(E.dueThisWeek)} · {E.overdueBills.length} overdue
+            </Text>
+            <Text style={[ctx.s.meta, { marginTop: 4 }]}>
+              You owe {maskMoney(E.owe)} · Owed to you {maskMoney(E.owed)}
+            </Text>
+          </Glass>
+        </Pressable>
+        <Pressable accessibilityRole="button" onPress={() => E.setTab("Invest")} style={ctx.s.bentoCol}>
+          <Glass ctx={ctx} style={{ marginBottom: 12 }}>
+            <Text style={ctx.s.title}>Portfolio & Goals</Text>
+            <Text style={[ctx.s.meta, { marginTop: 4 }]}>
+              Investments: {maskMoney(nw.investmentAssets)} ({E.assets.length} holdings)
+            </Text>
+            <Text style={[ctx.s.meta, { marginTop: 4 }]}>
+              Goals: {activeGoalCount} active · {goalPct}% funded
+            </Text>
+          </Glass>
+        </Pressable>
+      </View>
     </>
   );
 }
@@ -329,13 +460,15 @@ export function TxRow({ ctx, E, t }: { ctx: ScreenProps["ctx"]; E: ScreenProps["
   const account = E.accounts.find((item) => item.id === t.accountId);
   const accountLabel = account ? `${account.name}${account.accountMask ? ` · ••${account.accountMask}` : ""}` : t.accountName || "Account";
   const sourceLabel = t.source === "sms" ? "SMS" : t.source === "csv" ? "CSV" : t.source === "bill_payment" ? "Bill" : "Manual";
+  const statusPrefix = t.status === "pending" ? "Pending · " : "";
+  const amountText = E.privacyHideBalances ? "••••" : ((t.kind === "income" ? "+" : t.kind === "transfer" ? "↔ " : "−") + ctx.money(t.amount, t.currency));
   return (
     <Row
       ctx={ctx}
-      title={t.title}
-      sub={`${t.category} · ${accountLabel} · ${sourceLabel} · ${ctx.fmtDate(t.date)}`}
-      amount={(t.kind === "income" ? "+" : t.kind === "transfer" ? "↔ " : "−") + ctx.money(t.amount, t.currency)}
-      color={t.kind === "income" ? ctx.T.link : ctx.T.onSurface}
+      title={t.merchant && t.merchant !== t.title ? `${t.title} (${t.merchant})` : t.title}
+      sub={`${statusPrefix}${t.category} · ${accountLabel} · ${sourceLabel} · ${ctx.fmtDate(t.date)}${t.tags?.length ? ` · #${t.tags.join(" #")}` : ""}`}
+      amount={amountText}
+      color={t.status === "pending" ? ctx.T.warning : t.kind === "income" ? ctx.T.link : ctx.T.onSurface}
       icon={t.kind === "income" ? ArrowDownLeft : t.kind === "transfer" ? ArrowLeftRight : ArrowUpRight}
       onPress={() => { E.setSelected(t); E.setSubpage("Transaction detail"); }}
     />
@@ -348,6 +481,8 @@ export function TransactionsScreen({ E, ctx }: ScreenProps) {
   const [filter, setFilter] = useState("All");
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [sourceFilter, setSourceFilter] = useState("All");
+  const [statusFilter, setStatusFilter] = useState("All");
+  const [tagFilter, setTagFilter] = useState("");
   const [accountFilter, setAccountFilter] = useState("All");
   const [datePreset, setDatePreset] = useState("All time");
   const [customStart, setCustomStart] = useState("");
@@ -380,6 +515,8 @@ export function TransactionsScreen({ E, ctx }: ScreenProps) {
     type: filter === "All" ? "" : filter.toLowerCase(),
     category: categoryFilter === "All" ? "" : categoryFilter,
     source: sourceFilter === "All" ? "" : sourceValue[sourceFilter] || "",
+    status: statusFilter === "All" ? "" : statusFilter.toLowerCase(),
+    tag: tagFilter.trim().replace(/^#/, "").toLowerCase(),
     accountId: accountFilter === "All" ? "" : accountFilter,
     startDate,
     endDate,
@@ -397,6 +534,11 @@ export function TransactionsScreen({ E, ctx }: ScreenProps) {
       accountName: account?.name, accountMask: account?.accountMask || null,
       toAccountId: raw.to_account_id, toAccountName: E.accounts.find((item) => item.id === raw.to_account_id)?.name,
       source: raw.source || "manual",
+      merchant: raw.merchant || "",
+      tags: Array.isArray(raw.tags) ? raw.tags : [],
+      status: raw.status === "pending" ? "pending" : "completed",
+      isRecurring: Boolean(raw.is_recurring),
+      attachmentNote: raw.attachment_note || "",
     };
   };
 
@@ -428,10 +570,12 @@ export function TransactionsScreen({ E, ctx }: ScreenProps) {
       const local = E.tx.filter((item) => (!filters.type || item.kind === filters.type)
         && (!filters.category || item.category === filters.category)
         && (!filters.source || item.source === filters.source)
+        && (!filters.status || (item.status || "completed") === filters.status)
+        && (!filters.tag || (item.tags || []).includes(filters.tag))
         && (!filters.accountId || item.accountId === filters.accountId)
         && (!filters.startDate || item.date >= filters.startDate)
         && (!filters.endDate || item.date <= filters.endDate)
-        && (item.title + " " + item.category + " " + (item.note || "")).toLowerCase().includes(filters.search.toLowerCase()))
+        && (item.title + " " + (item.merchant || "") + " " + item.category + " " + (item.note || "")).toLowerCase().includes(filters.search.toLowerCase()))
         .sort((a, b) => b.date.localeCompare(a.date));
       setServerRows(local.slice(0, 40)); setTotal(local.length); setHasMore(false); setLoading(false); setServerError("");
       return;
@@ -456,7 +600,9 @@ export function TransactionsScreen({ E, ctx }: ScreenProps) {
     (categoryFilter !== "All" ? 1 : 0) +
     (accountFilter !== "All" ? 1 : 0) +
     (datePreset !== "All time" ? 1 : 0) +
-    (sourceFilter !== "All" ? 1 : 0);
+    (sourceFilter !== "All" ? 1 : 0) +
+    (statusFilter !== "All" ? 1 : 0) +
+    (tagFilter.trim() ? 1 : 0);
   const resetFilters = () => {
     setFilter("All");
     setCategoryFilter("All");
@@ -465,6 +611,8 @@ export function TransactionsScreen({ E, ctx }: ScreenProps) {
     setCustomStart("");
     setCustomEnd("");
     setSourceFilter("All");
+    setStatusFilter("All");
+    setTagFilter("");
   };
 
   return (
@@ -520,6 +668,9 @@ export function TransactionsScreen({ E, ctx }: ScreenProps) {
           )}
           <Text style={[ctx.s.meta, { marginTop: 6, marginBottom: 4, fontWeight: "600" }]}>Source</Text>
           <Chips ctx={ctx} options={["All", "Manual", "CSV", "Reviewed SMS", "Bill payment"]} value={sourceFilter} onChange={setSourceFilter} />
+          <Text style={[ctx.s.meta, { marginTop: 6, marginBottom: 4, fontWeight: "600" }]}>Status</Text>
+          <Chips ctx={ctx} options={["All", "Completed", "Pending"]} value={statusFilter} onChange={setStatusFilter} />
+          <Field ctx={ctx} label="Tag filter" value={tagFilter} onChangeText={setTagFilter} placeholder="e.g. food, travel" />
         </Glass>
       )}
       {E.offline && <Text style={ctx.s.help}>Showing locally cached history. Reconnect to load older filtered pages.</Text>}
@@ -556,6 +707,11 @@ export function TransactionDetailScreen({ E, ctx }: ScreenProps) {
   const [category, setCategory] = useState(t?.category || "Other");
   const [date, setDate] = useState(t?.date || ctx.iso());
   const [note, setNote] = useState(t?.note || "");
+  const [merchant, setMerchant] = useState(t?.merchant || "");
+  const [tagsRaw, setTagsRaw] = useState((t?.tags || []).join(", "));
+  const [status, setStatus] = useState<"completed" | "pending">(t?.status === "pending" ? "pending" : "completed");
+  const [isRecurring, setIsRecurring] = useState(Boolean(t?.isRecurring));
+  const [attachmentNote, setAttachmentNote] = useState(t?.attachmentNote || "");
 
   useEffect(() => {
     if (!t) return;
@@ -569,6 +725,11 @@ export function TransactionDetailScreen({ E, ctx }: ScreenProps) {
     setCategory(t.category);
     setDate(t.date);
     setNote(t.note || "");
+    setMerchant(t.merchant || "");
+    setTagsRaw((t.tags || []).join(", "));
+    setStatus(t.status === "pending" ? "pending" : "completed");
+    setIsRecurring(Boolean(t.isRecurring));
+    setAttachmentNote(t.attachmentNote || "");
   }, [t?.id]);
 
   if (!t) return null;
@@ -623,6 +784,13 @@ export function TransactionDetailScreen({ E, ctx }: ScreenProps) {
             </>
           )}
           <DateField ctx={ctx} label="Date" value={date} onChangeText={setDate} />
+          <Field ctx={ctx} label="Merchant" value={merchant} onChangeText={setMerchant} placeholder="Optional merchant name" />
+          <Field ctx={ctx} label="Tags (comma-separated)" value={tagsRaw} onChangeText={setTagsRaw} placeholder="food, work" />
+          <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Status</Text>
+          <Chips ctx={ctx} options={["completed", "pending"]} value={status} onChange={(v) => setStatus(v as "completed" | "pending")} />
+          <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Recurring</Text>
+          <Chips ctx={ctx} options={["One-time", "Recurring"]} value={isRecurring ? "Recurring" : "One-time"} onChange={(v) => setIsRecurring(v === "Recurring")} />
+          <Field ctx={ctx} label="Receipt / attachment reference" value={attachmentNote} onChangeText={setAttachmentNote} placeholder="Invoice ID or URL note" />
           <Field ctx={ctx} label="Note" value={note} onChangeText={setNote} multiline placeholder="Optional note" />
           <PrimaryButton
             ctx={ctx}
@@ -638,6 +806,11 @@ export function TransactionDetailScreen({ E, ctx }: ScreenProps) {
               category: kind === "transfer" ? "Transfer" : category,
               date,
               note,
+              merchant: merchant.trim(),
+              tags: tagsRaw.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean),
+              status,
+              isRecurring,
+              attachmentNote: attachmentNote.trim(),
               toAmount: kind === "transfer" ? (isCrossCurrencyTransfer ? Number(receivedAmount) : Number(amount)) : undefined,
               exchangeRate: isCrossCurrencyTransfer ? Number(receivedAmount) / Number(amount) : undefined,
             })}
@@ -667,6 +840,11 @@ export function TransactionDetailScreen({ E, ctx }: ScreenProps) {
           </>
         )}
         <Row ctx={ctx} title="Recorded via" sub="Transaction source" amount={t.source === "sms" ? "Reviewed SMS" : t.source === "csv" ? "CSV import" : t.source === "bill_payment" ? "Bill payment" : "Manual entry"} />
+        <Row ctx={ctx} title="Status" sub={t.status === "pending" ? "Pending transactions do not change account balances yet" : "Cleared and reflected in balances"} amount={cap(t.status || "completed")} />
+        {!!t.merchant && <Row ctx={ctx} title="Merchant" sub="Recognized payee" amount={t.merchant} />}
+        {!!t.tags?.length && <Row ctx={ctx} title="Tags" sub={t.tags.map((tag) => `#${tag}`).join(" ")} amount={`${t.tags.length} tag(s)`} />}
+        {t.isRecurring && <Row ctx={ctx} title="Cadence" sub="Flagged as recurring" amount="Recurring" />}
+        {!!t.attachmentNote && <Row ctx={ctx} title="Attachment reference" sub={t.attachmentNote} amount="Saved" />}
         {!!t.note && <Row ctx={ctx} title="Note" sub={t.note} amount="" />}
         <View style={{ flexDirection: "row", gap: 10, marginTop: 14 }}>
           <Pressable style={[ctx.s.save, { flex: 1, marginTop: 0 }]} onPress={() => setEditing(true)}>
@@ -698,6 +876,11 @@ export function AddTransactionScreen({ E, ctx }: ScreenProps) {
   const [toAmount, setToAmount] = useState("");
   const [date, setDate] = useState(ctx.iso());
   const [note, setNote] = useState("");
+  const [merchant, setMerchant] = useState("");
+  const [tagsRaw, setTagsRaw] = useState("");
+  const [status, setStatus] = useState<"completed" | "pending">("completed");
+  const [isRecurring, setIsRecurring] = useState(false);
+  const [attachmentNote, setAttachmentNote] = useState("");
 
   const catOptions = useMemo(() => {
     const dbCats = E.categories.filter((c) => c.type === kind.toLowerCase()).map((c) => c.name);
@@ -713,18 +896,52 @@ export function AddTransactionScreen({ E, ctx }: ScreenProps) {
   }, [E.accounts, accountId, toAccountId]);
 
   const accountLabel = (account: (typeof E.accounts)[number]) => formatAccountLabel(account, E.accounts);
-  const submit = () => E.quickAdd({
-    kind: kind as any,
-    name,
-    amount: Number(amount) || 0,
-    extra: kind === "Transfer" ? "Transfer" : category,
-    date,
-    accountId,
-    toAccountId,
-    toAmount: Number(toAmount) || undefined,
-    exchangeRate: targetAccount && sourceAccount && targetAccount.currency !== sourceAccount.currency ? Number(toAmount) / Number(amount) : undefined,
-    note,
-  });
+  const submit = async () => {
+    const amt = Number(amount) || 0;
+    const payload = {
+      kind: kind as any,
+      name,
+      amount: amt,
+      extra: kind === "Transfer" ? "Transfer" : category,
+      date,
+      accountId,
+      toAccountId,
+      toAmount: Number(toAmount) || undefined,
+      exchangeRate: targetAccount && sourceAccount && targetAccount.currency !== sourceAccount.currency ? Number(toAmount) / Number(amount) : undefined,
+      note,
+      merchant: merchant.trim(),
+      tags: tagsRaw.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean),
+      status,
+      isRecurring,
+      attachmentNote: attachmentNote.trim(),
+    };
+    const saveNow = () => { void E.quickAdd(payload); };
+    if (E.cloud && !E.offline && amt > 0) {
+      try {
+        const res = await rest.apiCheckDuplicateTransaction({
+          amount: amt,
+          type: kind.toLowerCase(),
+          date,
+          account_id: accountId || undefined,
+          description: name,
+        });
+        if (res.potentialDuplicates?.length) {
+          E.openConfirm(
+            "Possible duplicate transaction",
+            `Found ${res.potentialDuplicates.length} existing transaction(s) for ${amt} on ${date}. Save anyway?`,
+            [
+              { label: "Save anyway", tone: "primary", onPress: saveNow },
+              { label: "Cancel", tone: "neutral", onPress: () => {} },
+            ],
+          );
+          return;
+        }
+      } catch {
+        // Proceed cleanly if duplicate check endpoint is unreachable
+      }
+    }
+    saveNow();
+  };
 
   return (
     <>
@@ -762,8 +979,15 @@ export function AddTransactionScreen({ E, ctx }: ScreenProps) {
           </>
         )}
         <DateField ctx={ctx} label="Date" value={date} onChangeText={setDate} />
+        <Field ctx={ctx} label="Merchant (optional)" value={merchant} onChangeText={setMerchant} placeholder="e.g. Swiggy" />
+        <Field ctx={ctx} label="Tags (comma-separated)" value={tagsRaw} onChangeText={setTagsRaw} placeholder="food, work" />
+        <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Status</Text>
+        <Chips ctx={ctx} options={["completed", "pending"]} value={status} onChange={(v) => setStatus(v as "completed" | "pending")} />
+        <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Recurring</Text>
+        <Chips ctx={ctx} options={["One-time", "Recurring"]} value={isRecurring ? "Recurring" : "One-time"} onChange={(v) => setIsRecurring(v === "Recurring")} />
+        <Field ctx={ctx} label="Receipt / attachment note" value={attachmentNote} onChangeText={setAttachmentNote} placeholder="Optional receipt ref" />
         <Field ctx={ctx} label="Note" value={note} onChangeText={setNote} multiline placeholder="Optional" />
-        <PrimaryButton ctx={ctx} label="Save transaction" onPress={submit} disabled={!name.trim() || !Number(amount) || !isValidIsoDate(date) || !E.accounts.length || (kind === "Transfer" && E.accounts.length < 2)} />
+        <PrimaryButton ctx={ctx} label="Save transaction" onPress={() => void submit()} disabled={!name.trim() || !Number(amount) || !isValidIsoDate(date) || !E.accounts.length || (kind === "Transfer" && E.accounts.length < 2)} />
       </Glass>
     </>
   );

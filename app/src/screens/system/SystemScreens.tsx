@@ -3,7 +3,7 @@
 // Export & CSV Import · Exchange Rates · Reports · Budgets · Subscription · Help
 // ============================================================
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Platform, Pressable, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, Share, Switch, Text, TextInput, View } from "react-native";
 import * as Crypto from "expo-crypto";
 import {
   Activity, Check, ChevronLeft, ChevronRight, CreditCard, FileText,
@@ -13,13 +13,16 @@ import { ScreenProps } from "../types";
 import {
   Accordion, AmountField, Badge, Bar, Chips, DateField, EmptyState, Field, GhostButton, Glass, Header, PrimaryButton, Row, Section,
 } from "../../components/glass/primitives";
+import { AllocationBarChart, CashflowTrendChart } from "../../components/charts/FinanceCharts";
 import { AdaptiveDialog } from "../../components/web/WebDialog";
+import { computePeriodMetrics, detectRecurringExpenses, detectSpendingAnomalies, TimeframeKey } from "../../lib/financeEngine";
+import { getNotificationPermissionStatus, requestNotificationPermission } from "../../lib/notifications";
 import * as rest from "../../lib/restClient";
 import type { SubscriptionPlan, SubscriptionRecord } from "../../lib/restClient";
 import { IosShortcutBridgeCard, SmsReviewList, useSmsImportFlow } from "../../components/sms/SmsImportPanel";
 import { formatAccountLabel, formatCurrency, localIsoDate } from "../../lib/format";
 import { yieldToMain } from "../../lib/webScheduling";
-import { FONT_FAMILY, RADII, TYPOGRAPHY } from "../../theme/glass";
+import { EMERALD, FONT_FAMILY, RADII, TYPOGRAPHY } from "../../theme/glass";
 
 const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "SGD"];
 const isValidIsoDate = (value: string) => {
@@ -282,8 +285,33 @@ export function SettingsScreen({ E, ctx }: ScreenProps) {
   const [pastedSms, setPastedSms] = useState("");
   const [pastedSender, setPastedSender] = useState("MANUAL-SMS");
   const [pastedDate, setPastedDate] = useState(ctx.iso());
+  const [notifStatus, setNotifStatus] = useState<string>("checking");
+  const [auditLogs, setAuditLogs] = useState<Array<{ id: string; event_type: string; metadata: any; created_at: string }>>([]);
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [auditLoading, setAuditLoading] = useState(false);
   const incomeCurrencyOptions = [...new Set([...CURRENCIES, E.currency, ...E.accounts.map((account) => account.currency)])];
   const sms = useSmsImportFlow(E);
+
+  useEffect(() => {
+    void getNotificationPermissionStatus().then(setNotifStatus).catch(() => setNotifStatus("unknown"));
+  }, []);
+
+  const loadAuditLogs = async () => {
+    if (auditOpen) {
+      setAuditOpen(false);
+      return;
+    }
+    setAuditLoading(true);
+    try {
+      const logs = await rest.apiAuditLogs();
+      setAuditLogs(Array.isArray(logs) ? logs : []);
+      setAuditOpen(true);
+    } catch (err: any) {
+      E.notify("Audit log unavailable", err?.message || "Could not load security audit events.");
+    } finally {
+      setAuditLoading(false);
+    }
+  };
 
   const confirmSmsImport = () => {
     E.openConfirm(
@@ -425,6 +453,86 @@ export function SettingsScreen({ E, ctx }: ScreenProps) {
         </View>
       </Glass>
 
+      <Section ctx={ctx} title="Security, Privacy & Controls" />
+      <Glass ctx={ctx} style={ctx.s.card}>
+        <View style={ctx.s.row}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={ctx.s.title}>Hide monetary balances</Text>
+            <Text style={ctx.s.meta}>Mask dashboard and net worth numbers across shared screens</Text>
+          </View>
+          <Switch
+            value={E.privacyHideBalances}
+            onValueChange={(val) => void E.updateProfile({ privacyHideBalances: val })}
+            trackColor={{ true: EMERALD }}
+          />
+        </View>
+        {Platform.OS !== "web" && (
+          <View style={ctx.s.row}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={ctx.s.title}>Biometric App Lock</Text>
+              <Text style={ctx.s.meta}>Require fingerprint, face unlock, or passcode on resume</Text>
+            </View>
+            <Switch
+              value={E.biometricLockEnabled}
+              onValueChange={(val) => void E.updateProfile({ biometricLockEnabled: val })}
+              trackColor={{ true: EMERALD }}
+            />
+          </View>
+        )}
+        {Platform.OS !== "web" && (
+          <Row
+            ctx={ctx}
+            title="Bill reminder notifications"
+            sub={`Current OS permission: ${notifStatus}`}
+            amount={notifStatus === "granted" ? "Active" : "Enable"}
+            onPress={() => {
+              void requestNotificationPermission().then((granted) => {
+                setNotifStatus(granted ? "granted" : "denied");
+                E.notify("Notifications", granted ? "Bill reminders enabled." : "Permission was not granted; manual view remains available.");
+              });
+            }}
+          />
+        )}
+        <Row
+          ctx={ctx}
+          title="First-time walkthrough"
+          sub="Review core FinSight modules and permission controls"
+          amount="Replay"
+          onPress={() => E.setOnboardingCompleted(false)}
+        />
+        <Row
+          ctx={ctx}
+          title="Security audit log"
+          sub="Inspect recent sign-ins, token revocations, and backup events"
+          amount={auditLoading ? "Loading…" : auditOpen ? "Hide" : "View"}
+          onPress={() => void loadAuditLogs()}
+        />
+        {auditOpen && (
+          <View style={{ paddingHorizontal: 6, paddingBottom: 10 }}>
+            {auditLogs.length ? auditLogs.slice(0, 12).map((log) => (
+              <View key={log.id} style={{ paddingVertical: 6, borderTopWidth: 1, borderTopColor: ctx.T.divider }}>
+                <Text style={ctx.s.title}>{log.event_type.replace(/_/g, " ")}</Text>
+                <Text style={ctx.s.meta}>{String(log.created_at || "").slice(0, 19).replace("T", " ")}</Text>
+              </View>
+            )) : <EmptyState ctx={ctx} text="No security audit events recorded yet." />}
+          </View>
+        )}
+        <View style={{ paddingTop: 8 }}>
+          <GhostButton
+            ctx={ctx}
+            label="Log out from all devices"
+            onPress={() => E.openConfirm(
+              "Sign out everywhere?",
+              "This immediately invalidates active sessions on every device.",
+              [
+                { label: "Log out everywhere", tone: "danger", onPress: () => E.logoutAllDevices() },
+                { label: "Cancel", tone: "neutral", onPress: () => {} },
+              ],
+            )}
+          />
+        </View>
+      </Glass>
+
       <PrimaryButton ctx={ctx} label="Sign out" onPress={() => { void E.logout(); }} danger />
       <Pressable
         accessibilityRole="button"
@@ -556,7 +664,16 @@ export function DataScreen({ E, ctx }: ScreenProps) {
   const [csvStatus, setCsvStatus] = useState("");
   const [csvVisibleCount, setCsvVisibleCount] = useState(20);
   const [expandedBatchId, setExpandedBatchId] = useState<string | null>(null);
+  const [backupPassphrase, setBackupPassphrase] = useState("");
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [lastBackupInfo, setLastBackupInfo] = useState("");
+  const [restoreJson, setRestoreJson] = useState("");
+  const [restorePassphrase, setRestorePassphrase] = useState("");
+  const [restorePreview, setRestorePreview] = useState<any>(null);
+  const [restoreBusy, setRestoreBusy] = useState(false);
+  const [restoreStatus, setRestoreStatus] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const accountLabel = (account: (typeof E.accounts)[number]) => formatAccountLabel(account, E.accounts);
   const validRows = useMemo(() => (csvRows || []).filter(isRowValid), [csvRows]);
@@ -642,14 +759,125 @@ export function DataScreen({ E, ctx }: ScreenProps) {
 
   const WebInput = "input" as any;
 
+  const exportVerifiedBackup = async () => {
+    if (!E.cloud) { E.notify("Connection required", "Sign in to export verified backups."); return; }
+    setBackupBusy(true);
+    try {
+      const envelope = await rest.apiBackupExport(backupPassphrase);
+      const serialized = JSON.stringify(envelope, null, 2);
+      const stamp = String(envelope.exported_at || envelope.exportedAt || new Date().toISOString()).slice(0, 19).replace(/[:T]/g, "-");
+      if (Platform.OS === "web") {
+        const blob = new Blob([serialized], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `finsight-backup-${stamp}${envelope.encrypted ? "-enc" : ""}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+      } else {
+        await Share.share({ title: "FinSight Verified Backup", message: serialized });
+      }
+      const when = String(envelope.exported_at || envelope.exportedAt || "").slice(0, 19).replace("T", " ");
+      const digest = String(envelope.checksum || envelope.checksumSha256 || "").slice(0, 12);
+      setLastBackupInfo(`Exported ${when} · SHA-256 ${digest}…`);
+      E.notify("Backup ready", envelope.encrypted ? "AES-256-GCM encrypted backup exported." : "Integrity-verified backup exported.");
+    } catch (err: any) {
+      setLastBackupInfo(err?.message || "Backup export failed.");
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleBackupFilePick = (event: any) => {
+    const file = event?.target?.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setRestoreJson(String(reader.result || ""));
+      setRestorePreview(null);
+      setRestoreStatus("");
+    };
+    reader.readAsText(file);
+  };
+
+  const previewRestoreBackup = async () => {
+    setRestoreBusy(true);
+    setRestoreStatus("");
+    setRestorePreview(null);
+    try {
+      const parsed = JSON.parse(restoreJson);
+      const preview = await rest.apiBackupRestore(parsed, restorePassphrase, false);
+      setRestorePreview({ ...preview, raw: parsed });
+    } catch (err: any) {
+      setRestoreStatus(err?.message || "Invalid backup JSON or wrong passphrase.");
+    } finally {
+      setRestoreBusy(false);
+    }
+  };
+
+  const executeRestoreBackup = async () => {
+    if (!restorePreview?.raw) return;
+    setRestoreBusy(true);
+    try {
+      const result = await rest.apiBackupRestore(restorePreview.raw, restorePassphrase, true);
+      await E.refreshCloud();
+      setRestorePreview(null);
+      setRestoreJson("");
+      const restSummary = result?.restored
+        ? Object.entries(result.restored).map(([k, v]) => `${k}: ${v}`).join(", ")
+        : "completed";
+      setRestoreStatus(`Restore complete (${restSummary}). Duplicate records were skipped safely.`);
+      E.notify("Restore complete", "Verified backup imported without overwriting existing rows.");
+    } catch (err: any) {
+      setRestoreStatus(err?.message || "Restore failed.");
+    } finally {
+      setRestoreBusy(false);
+    }
+  };
+
   return (
     <>
-      <Header ctx={ctx} title="Export & import data" sub="Download backups or import CSV ledgers with deduplication." />
+      <Header ctx={ctx} title="Export & import data" sub="Encrypted verified backups, JSON/CSV exports, and deduplicated CSV import." />
       <Glass ctx={ctx} style={ctx.s.note}>
-        <Text style={ctx.s.title}>Backup & ledger export</Text>
-        <Text style={[ctx.s.meta, { marginTop: 4, lineHeight: 18 }]}>Transaction exports retain each entry&apos;s original currency.</Text>
-        <View style={{ marginTop: 12 }}><PrimaryButton ctx={ctx} label="Download backup (JSON)" onPress={E.exportData} /></View>
+        <Text style={ctx.s.title}>Encrypted Backup & Integrity Export</Text>
+        <Text style={[ctx.s.meta, { marginTop: 4, marginBottom: 10, lineHeight: 18 }]}>
+          Backups include a SHA-256 integrity checksum. Leave passphrase blank for signed JSON or enter a passphrase for AES-256-GCM encryption.
+        </Text>
+        <Field ctx={ctx} label="Encryption passphrase (optional)" value={backupPassphrase} onChangeText={setBackupPassphrase} placeholder="Optional passphrase for AES-256 encryption" secure />
+        <PrimaryButton ctx={ctx} label="Export verified backup (JSON)" loading={backupBusy} onPress={() => void exportVerifiedBackup()} />
+        {!!lastBackupInfo && <Text style={[ctx.s.meta, { marginTop: 8, color: ctx.T.link }]}>{lastBackupInfo}</Text>}
         <View style={{ marginTop: 8 }}><Pressable style={ctx.s.ghostBtn} onPress={E.exportTransactionsCsv}><Text style={{ ...TYPOGRAPHY.labelLg, color: ctx.T.onSurface }}>Export transactions (CSV)</Text></Pressable></View>
+      </Glass>
+
+      <Section ctx={ctx} title="Restore verified backup" />
+      <Glass ctx={ctx} style={ctx.s.note}>
+        <Text style={[ctx.s.meta, { marginBottom: 8, lineHeight: 18 }]}>
+          Verify checksum and preview record counts before restoring. Existing records are never overwritten without confirmation and duplicates are skipped.
+        </Text>
+        {Platform.OS === "web" && (
+          <View style={{ marginBottom: 10 }}>
+            <WebInput ref={backupFileInputRef} type="file" accept=".json,application/json" style={{ display: "none" }} onChange={handleBackupFilePick} />
+            <GhostButton ctx={ctx} label="Choose backup .json file" icon={Upload} onPress={() => backupFileInputRef.current?.click()} />
+          </View>
+        )}
+        <Field ctx={ctx} label="Paste backup JSON" value={restoreJson} onChangeText={(v) => { setRestoreJson(v); setRestorePreview(null); }} multiline placeholder='{"version":2,"checksum":"..."}' />
+        <Field ctx={ctx} label="Decryption passphrase (if encrypted)" value={restorePassphrase} onChangeText={setRestorePassphrase} placeholder="Passphrase" secure />
+        <PrimaryButton ctx={ctx} label="Verify & preview restore" loading={restoreBusy} disabled={!restoreJson.trim() || !E.cloud} onPress={() => void previewRestoreBackup()} />
+        {!!restoreStatus && <Text style={[ctx.s.meta, { marginTop: 8, color: ctx.T.link }]}>{restoreStatus}</Text>}
+        {!!restorePreview && (
+          <Glass ctx={ctx} tone="low" style={{ marginTop: 12 }}>
+            <Text style={ctx.s.title}>Verified Backup Ready</Text>
+            <Text style={[ctx.s.meta, { marginTop: 4 }]}>
+              Exported: {String(restorePreview.exportedAt || "").slice(0, 19).replace("T", " ")}
+            </Text>
+            <Text style={[ctx.s.meta, { marginTop: 4 }]}>
+              Counts — Accounts: {restorePreview.counts?.accounts || 0}, Tx: {restorePreview.counts?.transactions || 0}, Goals: {restorePreview.counts?.goals || 0}, Bills: {restorePreview.counts?.bills || 0}, Investments: {restorePreview.counts?.investments || 0}
+            </Text>
+            <View style={{ marginTop: 10 }}>
+              <PrimaryButton ctx={ctx} label="Confirm & Restore Missing Records" loading={restoreBusy} onPress={() => void executeRestoreBackup()} />
+            </View>
+          </Glass>
+        )}
       </Glass>
 
       <Section ctx={ctx} title="CSV import" />
@@ -842,70 +1070,174 @@ export function ExchangeRatesScreen({ E, ctx }: ScreenProps) {
 }
 
 // ---------------- Reports ----------------
+function escapeHtml(text: string): string {
+  return String(text || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export function ReportsScreen({ E, ctx }: ScreenProps) {
-  const net = E.income - E.spent;
-  const rate = E.income ? Math.round((net / E.income) * 100) : 0;
-  const currentDate = new Date();
-  const previousDate = new Date(currentDate.getFullYear(), currentDate.getMonth() - 1, 1);
-  const previousMonthKey = `${previousDate.getFullYear()}-${String(previousDate.getMonth() + 1).padStart(2, "0")}`;
-  const previousSpendByCurrency = E.tx.filter((item) => item.kind === "expense" && item.date.slice(0, 7) === previousMonthKey)
-    .reduce((totals: Record<string, number>, item) => { totals[item.currency] = (totals[item.currency] || 0) + item.amount; return totals; }, {});
-  const previousSpendRates = Object.entries(previousSpendByCurrency).map(([code, amount]) => ({ amount, rate: E.rateFor(code) }));
-  const previousSpend = previousSpendRates.length && previousSpendRates.every((item) => item.rate !== null)
-    ? previousSpendRates.reduce((sum, item) => sum + item.amount * (item.rate || 0), 0)
-    : previousSpendByCurrency[E.currency] || 0;
-  const spendingChange = previousSpend > 0 ? Math.round(((E.spent - previousSpend) / previousSpend) * 100) : null;
-  const topCategory = E.catTotals[0];
-  const guidance = E.income <= 0
-    ? `Add income records in ${E.currency} to compare monthly spending with income. This view uses only transactions you recorded.`
-    : net < 0
-      ? `Recorded spending is ${ctx.money(Math.abs(net), E.currency)} above recorded income. ${topCategory ? `${topCategory[0]} is the largest category at ${ctx.money(topCategory[1], E.currency)}.` : "Review your categories and transactions for this month."}`
-      : E.budgetAlerts.some((item) => item.over && item.currency === E.currency)
-        ? `At least one ${E.currency} category budget is over its limit. Review budgets before adding discretionary spending.`
-        : topCategory
-          ? `${topCategory[0]} is your largest category at ${ctx.money(topCategory[1], E.currency)}. Net cash flow is ${ctx.money(net, E.currency)}.`
-          : `Recorded income exceeds spending by ${ctx.money(net, E.currency)}. Add category budgets for sharper tracking.`;
+  const [timeframe, setTimeframe] = useState<TimeframeKey>("month");
+  const [customStart, setCustomStart] = useState(localIsoDate(-30));
+  const [customEnd, setCustomEnd] = useState(localIsoDate(0));
+
+  const period = useMemo(
+    () => computePeriodMetrics(E.tx, timeframe, E.currency, E.rateFor, { customStart, customEnd, fallbackMonthlyIncome: E.income }),
+    [E.tx, timeframe, E.currency, E.exchangeRates, customStart, customEnd, E.income],
+  );
+  const recurring = useMemo(() => detectRecurringExpenses(E.tx as any), [E.tx]);
+  const anomalies = useMemo(() => detectSpendingAnomalies(E.tx as any, E.currency, E.rateFor), [E.tx, E.currency, E.exchangeRates]);
+
+  const topCategory = period.categoryTotals[0];
+  const maskMoney = (n: number, c?: string) => (E.privacyHideBalances ? "••••••" : ctx.money(n, c));
+
+  const guidance = period.income <= 0
+    ? `Add income records in ${E.currency} to evaluate savings rate cleanly across ${timeframe} windows.`
+    : period.savings < 0
+      ? `Spending exceeded income by ${ctx.money(Math.abs(period.savings), E.currency)}. ${topCategory ? `${topCategory[0]} was the highest category at ${ctx.money(topCategory[1], E.currency)}.` : ""}`
+      : topCategory
+        ? `${topCategory[0]} is the highest category (${ctx.money(topCategory[1], E.currency)}) with ${period.savingsRate}% savings rate.`
+        : `Income exceeded spending by ${ctx.money(period.savings, E.currency)} in this range.`;
+
+  const exportPrintReport = async () => {
+    const title = `FinSight Financial Report (${period.range.start} to ${period.range.end})`;
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      const catRows = period.categoryTotals
+        .map(([cat, amt]) => `<tr><td>${escapeHtml(cat)}</td><td style="text-align:right">${escapeHtml(ctx.money(amt, E.currency))}</td></tr>`)
+        .join("");
+      const merchRows = period.merchantTotals
+        .slice(0, 8)
+        .map(([m, amt]) => `<tr><td>${escapeHtml(m)}</td><td style="text-align:right">${escapeHtml(ctx.money(amt, E.currency))}</td></tr>`)
+        .join("");
+      const html = `<!doctype html><html><head><meta charset="utf-8"/><title>${escapeHtml(title)}</title><style>body{font-family:system-ui,sans-serif;padding:32px;color:#030104}h1{color:#148251}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{padding:8px;border-bottom:1px solid #ddd;text-align:left}</style></head><body><h1>${escapeHtml(title)}</h1><p>Income: <strong>${escapeHtml(ctx.money(period.income, E.currency))}</strong> | Expenses: <strong>${escapeHtml(ctx.money(period.spent, E.currency))}</strong> | Net Savings: <strong>${escapeHtml(ctx.money(period.savings, E.currency))}</strong> (${period.savingsRate}%)</p><h2>Categories</h2><table><thead><tr><th>Category</th><th style="text-align:right">Amount</th></tr></thead><tbody>${catRows || "<tr><td colspan='2'>No expenses</td></tr>"}</tbody></table><h2>Top Merchants</h2><table><thead><tr><th>Merchant</th><th style="text-align:right">Amount</th></tr></thead><tbody>${merchRows || "<tr><td colspan='2'>No merchants</td></tr>"}</tbody></table></body></html>`;
+      const win = window.open("", "_blank");
+      if (win) {
+        win.document.open();
+        win.document.write(html);
+        win.document.close();
+        win.focus();
+        win.print();
+      }
+      return;
+    }
+    const summaryText = [
+      title,
+      `Income: ${ctx.money(period.income, E.currency)}`,
+      `Expenses: ${ctx.money(period.spent, E.currency)}`,
+      `Net Savings: ${ctx.money(period.savings, E.currency)} (${period.savingsRate}%)`,
+      `Top Categories: ${period.categoryTotals.slice(0, 5).map(([c, v]) => `${c}: ${ctx.money(v, E.currency)}`).join(", ") || "None"}`,
+    ].join("\n");
+    await Share.share({ title, message: summaryText });
+  };
 
   return (
     <>
-      <Header ctx={ctx} title="Reports" sub="Cash-flow insight for this month." />
+      <Header ctx={ctx} title="Reports & Analytics" sub={`${period.range.start} to ${period.range.end}`} />
+      <Chips
+        ctx={ctx}
+        options={["Week", "Month", "Quarter", "Year", "Custom"]}
+        value={timeframe.charAt(0).toUpperCase() + timeframe.slice(1)}
+        onChange={(v) => setTimeframe(v.toLowerCase() as TimeframeKey)}
+      />
+      {timeframe === "custom" && (
+        <Glass ctx={ctx} tone="low" style={{ marginBottom: 12 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+            <View style={{ flex: 1, minWidth: 140 }}><DateField ctx={ctx} label="From" value={customStart} onChangeText={setCustomStart} /></View>
+            <View style={{ flex: 1, minWidth: 140 }}><DateField ctx={ctx} label="To" value={customEnd} onChangeText={setCustomEnd} /></View>
+          </View>
+        </Glass>
+      )}
+
       <View style={ctx.s.stats}>
-        <Glass ctx={ctx} style={ctx.s.stat}><Text style={ctx.s.meta}>Income</Text><Text style={[ctx.s.statValue, { color: ctx.T.link }]}>{ctx.money(E.income)}</Text></Glass>
-        <Glass ctx={ctx} style={ctx.s.stat}><Text style={ctx.s.meta}>Expenses</Text><Text style={[ctx.s.statValue, { color: ctx.T.onSurface }]}>{ctx.money(E.spent)}</Text></Glass>
+        <Glass ctx={ctx} style={ctx.s.stat}><Text style={ctx.s.meta}>Income</Text><Text style={[ctx.s.statValue, { color: ctx.T.link }]}>{maskMoney(period.income)}</Text></Glass>
+        <Glass ctx={ctx} style={ctx.s.stat}><Text style={ctx.s.meta}>Expenses</Text><Text style={[ctx.s.statValue, { color: ctx.T.onSurface }]}>{maskMoney(period.spent)}</Text></Glass>
         <Glass ctx={ctx} style={[ctx.s.stat, { backgroundColor: ctx.T.primary, borderColor: ctx.T.primary }]} contentStyle={{ backgroundColor: "transparent" }}>
-          <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>Net flow</Text>
-          <Text style={[ctx.s.statValue, { color: ctx.T.heroText }]}>{ctx.money(net)}</Text>
+          <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>Net savings</Text>
+          <Text style={[ctx.s.statValue, { color: ctx.T.heroText }]}>{maskMoney(period.savings)}</Text>
         </Glass>
       </View>
 
       <Glass ctx={ctx} style={ctx.s.note}>
         <View style={ctx.s.herotop}>
-          <Text style={ctx.s.title}>Savings rate</Text>
-          <Text style={{ ...TYPOGRAPHY.monoMd, color: ctx.T.link }}>{rate}%</Text>
+          <Text style={ctx.s.title}>Savings rate & forecast</Text>
+          <Text style={{ ...TYPOGRAPHY.monoMd, color: ctx.T.link }}>{period.savingsRate}%</Text>
         </View>
-        <Bar ctx={ctx} value={Math.max(0, rate)} color={ctx.T.primary} />
-        <Text style={[ctx.s.help, { marginTop: 8 }]}>Recurring bills use {ctx.money(Math.round(E.monthlyBills))}/mo before goals start.</Text>
-        {spendingChange !== null && (
-          <Text style={[ctx.s.help, { marginTop: 6 }]}>
-            Spending is {Math.abs(spendingChange)}% {spendingChange > 0 ? "higher" : spendingChange < 0 ? "lower" : "unchanged"} than last month ({ctx.money(previousSpend, E.currency)}).
-          </Text>
-        )}
+        <Bar ctx={ctx} value={Math.max(0, period.savingsRate)} color={ctx.T.primary} />
+        <Text style={[ctx.s.help, { marginTop: 8 }]}>Projected 3-month savings pace: {maskMoney(period.savings * 3)} · Recurring bills {maskMoney(Math.round(E.monthlyBills))}/mo.</Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
+          <View style={{ flex: 1, minWidth: 140 }}>
+            <PrimaryButton ctx={ctx} label={Platform.OS === "web" ? "Print / Save PDF Report" : "Share Report"} onPress={() => void exportPrintReport()} />
+          </View>
+          <GhostButton ctx={ctx} label="Export CSV" onPress={E.exportTransactionsCsv} />
+        </View>
+      </Glass>
+
+      <Section ctx={ctx} title="Cash flow trend" />
+      <Glass ctx={ctx} style={{ marginBottom: 14 }}>
+        <CashflowTrendChart
+          ctx={ctx}
+          data={period.trendSeries.map((s) => ({ key: s.label, label: s.label, income: s.income, expense: s.spent }))}
+        />
       </Glass>
 
       <Section ctx={ctx} title="Guidance from your records" />
-      <Glass ctx={ctx} tone="primaryContainer">
+      <Glass ctx={ctx} tone="primaryContainer" style={{ marginBottom: 14 }}>
         <Text style={[ctx.s.meta, { lineHeight: 19, color: ctx.T.onPrimaryContainer }]}>{guidance}</Text>
-        <Text style={[ctx.s.help, { marginTop: 6, color: ctx.T.onPrimaryContainer }]}>Summary of recorded transactions, bills, and budgets only.</Text>
       </Glass>
 
-      <Section ctx={ctx} title="Spending by category" />
+      <Section ctx={ctx} title="Category breakdown" />
       <Glass ctx={ctx} style={ctx.s.card}>
-        {E.catTotals.length ? E.catTotals.map(([c, v], i) => (
-          <View key={c} style={ctx.s.cat}>
-            <View style={ctx.s.herotop}><Text style={ctx.s.title}>{c}</Text><Text style={ctx.s.value}>{ctx.money(v)}</Text></View>
-            <Bar ctx={ctx} value={E.categoryCurrencySpent ? (v / E.categoryCurrencySpent) * 100 : 0} color={i % 2 === 0 ? ctx.T.primary : ctx.T.onSurface} />
-          </View>
-        )) : <EmptyState ctx={ctx} text="No expenses recorded this month." />}
+        {period.categoryTotals.length ? (
+          <AllocationBarChart
+            ctx={ctx}
+            items={period.categoryTotals.slice(0, 8).map(([c, v]) => ({
+              key: c,
+              label: c,
+              amount: v,
+              sharePct: period.spent > 0 ? (v / period.spent) * 100 : 0,
+            }))}
+          />
+        ) : <EmptyState ctx={ctx} text="No expenses recorded in this period." />}
+      </Glass>
+
+      <Section ctx={ctx} title="Top merchants" />
+      <Glass ctx={ctx} style={ctx.s.card}>
+        {period.merchantTotals.length ? period.merchantTotals.slice(0, 6).map(([merchant, total], idx) => (
+          <Row
+            key={merchant}
+            ctx={ctx}
+            title={merchant}
+            sub={`Rank #${idx + 1} in selected period`}
+            amount={maskMoney(total)}
+          />
+        )) : <EmptyState ctx={ctx} text="No merchant expenses found in this period." />}
+      </Glass>
+
+      <Section ctx={ctx} title="Recurring expenses & anomalies" />
+      <Glass ctx={ctx} style={ctx.s.card}>
+        {anomalies.map((a) => (
+          <Row
+            key={a.category}
+            ctx={ctx}
+            title={`Unusual spend · ${a.category}`}
+            sub={`3-month avg ${maskMoney(a.averageAmount)} · +${a.increasePct}% spike this month`}
+            amount={maskMoney(a.currentAmount)}
+            color={ctx.T.error}
+          />
+        ))}
+        {recurring.slice(0, 5).map((r) => (
+          <Row
+            key={`${r.title}-${r.cadence}`}
+            ctx={ctx}
+            title={`Recurring · ${r.title}`}
+            sub={`${r.cadence} cadence · ${r.occurrences} occurrences`}
+            amount={maskMoney(r.amount, r.currency)}
+          />
+        ))}
+        {!anomalies.length && !recurring.length && <EmptyState ctx={ctx} text="No unusual spikes or repeated expenses detected yet." />}
       </Glass>
     </>
   );

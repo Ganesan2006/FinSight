@@ -50,15 +50,19 @@ export function billStatus(b: Bill, isoToday: string): { label: string; tone: "p
 
 export function BillTab({ E, ctx }: ScreenProps) {
   const sorted = [...E.bills].sort((a, b) => a.date.localeCompare(b.date));
+  const isoToday = ctx.iso();
+  const nextWeekIso = ctx.iso(7);
+  const dueSoonBills = sorted.filter((b) => b.status.toLowerCase() !== "paid" && b.date <= nextWeekIso);
+  const priceChangedBills = sorted.filter((b) => b.previousAmount !== undefined && Math.abs(b.amount - b.previousAmount) > 0.01);
   return (
     <>
-      <Header ctx={ctx} title="Bills, handled" sub="Scheduled recurring bills & subscriptions" />
+      <Header ctx={ctx} title="Bills, handled" sub="Scheduled recurring bills, rent, utilities & subscriptions" />
       <View style={ctx.s.bentoRow}>
         <View style={ctx.s.bentoCol}>
           <LinearGradient colors={ctx.T.billGrad} style={ctx.s.billHero}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>{`Due this week · ${E.currency}`}</Text>
-              <Text adjustsFontSizeToFit numberOfLines={1} style={ctx.s.big}>{ctx.money(E.dueThisWeek)}</Text>
+              <Text adjustsFontSizeToFit numberOfLines={1} style={ctx.s.big}>{E.privacyHideBalances ? "••••••" : ctx.money(E.dueThisWeek)}</Text>
               <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>
                 {E.overdueBills.length ? `${E.overdueBills.length} overdue · ` : ""}{sorted.filter((b) => b.status.toLowerCase() !== "paid").length} scheduled obligations
               </Text>
@@ -68,6 +72,32 @@ export function BillTab({ E, ctx }: ScreenProps) {
             </View>
             <CreditCard size={28} color={ctx.T.heroText} />
           </LinearGradient>
+
+          <Section ctx={ctx} title="Payment calendar (7 days)" right={`${dueSoonBills.length} upcoming`} />
+          <Glass ctx={ctx} style={ctx.s.card}>
+            {dueSoonBills.length ? dueSoonBills.map((b) => {
+              const st = billStatus(b, isoToday);
+              return (
+                <Row
+                  key={`cal-${b.id}`}
+                  ctx={ctx}
+                  icon={CalendarClock}
+                  title={`${ctx.fmtDate(b.date)} · ${b.name}`}
+                  sub={`${st.label} · ${b.category}`}
+                  amount={ctx.money(b.amount, b.currency)}
+                  color={st.tone === "error" ? ctx.T.error : ctx.T.onSurface}
+                  onPress={() => { E.setSelected(b); E.setSubpage("Bill detail"); }}
+                />
+              );
+            }) : <EmptyState ctx={ctx} text="No bills due within the next 7 days." />}
+            {priceChangedBills.length > 0 && (
+              <View style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: ctx.T.divider }}>
+                <Text style={[ctx.s.meta, { color: ctx.T.warning }]}>
+                  Price change detected on {priceChangedBills.map((b) => b.name).join(", ")}
+                </Text>
+              </View>
+            )}
+          </Glass>
         </View>
         <View style={ctx.s.bentoCol}>
           <Section ctx={ctx} title="Upcoming payments" right="Add bill" onPress={() => E.setSubpage("Add bill")} />
@@ -75,12 +105,16 @@ export function BillTab({ E, ctx }: ScreenProps) {
             {sorted.length ? sorted.map((b) => {
               const st = billStatus(b, ctx.iso());
               const remaining = E.remainingBillAmount(b);
+              const priceDelta = b.previousAmount !== undefined ? b.amount - b.previousAmount : 0;
               return (
                 <View key={b.id} style={ctx.s.row}>
                   <View style={ctx.s.rowIcon}><CreditCard size={16} color={ctx.T.onPrimaryContainer} /></View>
                   <Pressable style={{ flex: 1, minWidth: 0 }} onPress={() => { E.setSelected(b); E.setSubpage("Bill detail"); }}>
                     <Text style={ctx.s.title}>{b.name}</Text>
-                    <Text style={ctx.s.meta}>{b.category} · {cap(b.frequency)} · {ctx.fmtDate(b.date)}</Text>
+                    <Text style={ctx.s.meta}>
+                      {b.category} · {cap(b.frequency)} · {ctx.fmtDate(b.date)}
+                      {Math.abs(priceDelta) > 0.01 ? ` · ${priceDelta > 0 ? "↑ +" : "↓ −"}${ctx.money(Math.abs(priceDelta), b.currency)}` : ""}
+                    </Text>
                   </Pressable>
                   <View style={{ alignItems: "flex-end", gap: 6, flexShrink: 0 }}>
                     <Text style={ctx.s.value}>{ctx.money(remaining > 0 ? remaining : b.amount, b.currency)}</Text>

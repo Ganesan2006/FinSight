@@ -10,6 +10,8 @@ import { Alert, Platform, Share } from "react-native";
 import * as rest from "./restClient";
 import { localIsoDate } from "./format";
 import type { Priority } from "./goalEngine";
+import type { NetWorthSnapshotRecord } from "./financeEngine";
+import { syncLocalBillReminders } from "./notifications";
 import { preloadAppAssets, scheduleTask } from "./webScheduling";
 import type { ConfirmOption } from "../components/web/WebDialog";
 
@@ -18,14 +20,22 @@ export type Kind = "Expense" | "Income" | "Transfer" | "Due" | "Bill" | "Goal" |
 
 export interface UserProfile { fullName: string; email: string; phone: string; currency?: string }
 export interface Account { id: string; name: string; type: string; balance: number; currency: string; institutionName?: string | null; accountMask?: string | null }
-export interface Tx { id: string; title: string; category: string; amount: number; currency: string; toAmount?: number; toCurrency?: string; exchangeRate?: number; kind: "income" | "expense" | "transfer"; date: string; note?: string; accountId?: string; accountName?: string; accountMask?: string | null; toAccountId?: string; toAccountName?: string; source?: string }
+export interface Tx {
+  id: string; title: string; category: string; amount: number; currency: string;
+  toAmount?: number; toCurrency?: string; exchangeRate?: number;
+  kind: "income" | "expense" | "transfer"; date: string; note?: string;
+  accountId?: string; accountName?: string; accountMask?: string | null;
+  toAccountId?: string; toAccountName?: string; source?: string;
+  merchant?: string; tags?: string[]; status?: "completed" | "pending";
+  isRecurring?: boolean; attachmentNote?: string;
+}
 export interface Due { id: string; person: string; amount: number; paid: number; currency: string; direction: "i_owe" | "owed_to_me"; date: string; note?: string }
 export interface DuePayment { id: string; due_id?: string; amount: number; currency: string; note: string; date: string }
 export interface Asset { id: string; name: string; type: string; invested: number; value: number; currency: string; purchaseDate?: string }
 export interface InvTx { id: string; type: string; amount: number; currency: string; date: string; note?: string }
-export interface Goal { id: string; name: string; target: number; saved: number; currency: string; date: string; priority: Priority }
+export interface Goal { id: string; name: string; target: number; saved: number; currency: string; date: string; priority: Priority; isCompleted?: boolean }
 export interface GoalContribution { id: string; goal_id: string; amount: number; currency: string; date: string; note: string }
-export interface Bill { id: string; name: string; amount: number; currency: string; category: string; frequency: string; date: string; status: string; accountId?: string; reminderDays?: number }
+export interface Bill { id: string; name: string; amount: number; previousAmount?: number; currency: string; category: string; frequency: string; date: string; status: string; accountId?: string; reminderDays?: number }
 export interface BillOccurrence { id: string; bill_id: string; due_date: string; amount: number; currency: string; status: string }
 export interface CategoryOption { id: string; name: string; type: "income" | "expense" | "transfer" | string; budgetLimit: number }
 export interface Budget { id: string; category: string; period_start: string; amount: number; currency: string; rollover_enabled: boolean; carry_in: number }
@@ -51,7 +61,7 @@ const nextBillDate = (value: string, frequency: string) => {
   const dateDay = String(d.getDate()).padStart(2, "0");
   return `${year}-${month}-${dateDay}`;
 };
-const assetDbType: Record<string, string> = { "Mutual fund": "mutual_funds", Stocks: "stocks", Gold: "gold", FD: "fd", Crypto: "crypto", "Real estate": "real_estate", PPF: "other" };
+const assetDbType: Record<string, string> = { "Mutual fund": "mutual_funds", Stocks: "stocks", ETF: "etf", Gold: "gold", FD: "fd", Crypto: "crypto", "Real estate": "real_estate", PPF: "other" };
 
 export interface QuickInput {
   kind: Kind;
@@ -70,6 +80,11 @@ export interface QuickInput {
   reminderDays?: number;
   category?: string;
   note?: string;
+  merchant?: string;
+  tags?: string[];
+  status?: "completed" | "pending";
+  isRecurring?: boolean;
+  attachmentNote?: string;
 }
 
 export interface ConfirmModalState {
@@ -150,6 +165,11 @@ export function useAppEngine() {
   const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>([]);
   const [importBatches, setImportBatches] = useState<ImportBatch[]>([]);
   const [connectedSources, setConnectedSources] = useState<ConnectedSource[]>([]);
+  const [netWorthSnapshots, setNetWorthSnapshots] = useState<NetWorthSnapshotRecord[]>([]);
+  const [onboardingCompleted, setOnboardingCompleted] = useState(true);
+  const [aiAssistantEnabled, setAiAssistantEnabled] = useState(false);
+  const [biometricLockEnabled, setBiometricLockEnabled] = useState(false);
+  const [privacyHideBalances, setPrivacyHideBalances] = useState(false);
   const [subscription, setSubscription] = useState<rest.SubscriptionRecord>({ plan: "free", status: "active", billing_cycle: "monthly", current_period_end: null });
   const billPaymentLocks = useRef(new Set<string>());
 
@@ -210,7 +230,8 @@ export function useAppEngine() {
     ? balanceConversion.reduce((total, item) => total + item.amount * (item.rate || 0), 0) : null;
   const missingBalanceCurrencies = balanceConversion.filter((item) => item.rate === null).map((item) => item.code);
   const balance = balanceByCurrency[currency] || 0;
-  const monthTx = tx.filter((t) => String(t.date).slice(0, 7) === currentMonthKey);
+  const completedTx = tx.filter((t) => (t.status || "completed") === "completed");
+  const monthTx = completedTx.filter((t) => String(t.date).slice(0, 7) === currentMonthKey);
   const spendByAccount = accounts.map((account) => {
     const records = monthTx.filter((item) => item.kind === "expense" && item.accountId === account.id && item.currency === account.currency);
     return { accountId: account.id, name: account.name, type: account.type, currency: account.currency, accountMask: account.accountMask, institutionName: account.institutionName, spent: records.reduce((sum, item) => sum + item.amount, 0), count: records.length };
@@ -230,7 +251,7 @@ export function useAppEngine() {
   const nextMonth = new Date(today.getFullYear(), today.getMonth() + 1, 1);
   const currentPeriodEnd = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, "0")}-01`;
   const budgetProgress = budgets.filter((item) => item.period_start === currentPeriodStart).map((budget) => {
-    const transactionSpend = tx.filter((item) => item.kind === "expense" && item.category === budget.category && item.currency === budget.currency && item.date >= currentPeriodStart && item.date < currentPeriodEnd).reduce((sum, item) => sum + item.amount, 0);
+    const transactionSpend = completedTx.filter((item) => item.kind === "expense" && item.category === budget.category && item.currency === budget.currency && item.date >= currentPeriodStart && item.date < currentPeriodEnd).reduce((sum, item) => sum + item.amount, 0);
     const unpaidBillSpend = Object.entries(billPayments).reduce((sum, [billId, payments]) => {
       const bill = bills.find((item) => item.id === billId);
       if (!bill || bill.category !== budget.category || bill.currency !== budget.currency) return sum;
@@ -342,6 +363,11 @@ export function useAppEngine() {
       currency: t.currency || "INR", toAmount: t.to_amount == null ? undefined : Number(t.to_amount), toCurrency: t.to_currency, exchangeRate: t.exchange_rate == null ? undefined : Number(t.exchange_rate),
       kind: (t.type || "expense") as Tx["kind"], date: String(t.date || "").slice(0, 10), note: t.note || "", accountId: t.account_id, accountName: accMap[t.account_id], accountMask: (p.accounts || []).find((a: any) => a.id === t.account_id)?.account_mask || null, source: t.source || "manual",
       toAccountId: t.to_account_id, toAccountName: accMap[t.to_account_id],
+      merchant: t.merchant || "",
+      tags: Array.isArray(t.tags) ? t.tags : [],
+      status: t.status === "pending" ? "pending" : "completed",
+      isRecurring: Boolean(t.is_recurring),
+      attachmentNote: t.attachment_note || "",
     })));
     setDues((p.dues || []).map((d: any) => ({
       id: d.id, person: d.person_name || "Contact", amount: Number(d.amount || 0), paid: Number(d.paid_amount || 0), currency: d.currency || "INR",
@@ -354,6 +380,7 @@ export function useAppEngine() {
       id: g.id, name: g.name || "Goal", target: Number(g.target_amount || 0), saved: Number(g.current_amount || 0), currency: g.currency || "INR",
       date: String(g.target_date || "").slice(0, 10),
       priority: ((String(g.priority || "important").charAt(0).toUpperCase() + String(g.priority || "important").slice(1).toLowerCase()) as Priority),
+      isCompleted: Boolean(g.is_completed),
     })));
     const gc: Record<string, GoalContribution[]> = {};
     (p.goalContributions || []).forEach((x: any) => {
@@ -361,10 +388,16 @@ export function useAppEngine() {
       (gc[k] = gc[k] || []).push({ id: x.id, goal_id: k, amount: Number(x.amount || 0), currency: x.currency || "INR", date: String(x.date || x.created_at || "").slice(0, 10), note: x.note || "" });
     });
     setGoalContributions(gc);
-    setBills((p.bills || []).map((b: any) => ({
-      id: b.id, name: b.name || "Bill", amount: Number(b.amount || 0), frequency: b.frequency || "monthly",
+    const hydratedBills: Bill[] = (p.bills || []).map((b: any) => ({
+      id: b.id, name: b.name || "Bill", amount: Number(b.amount || 0),
+      previousAmount: b.previous_amount == null ? undefined : Number(b.previous_amount),
+      frequency: b.frequency || "monthly",
       currency: b.currency || "INR", category: b.category || "Bills", date: String(b.next_due_date || "").slice(0, 10), status: b.status || "upcoming", accountId: b.account_id, reminderDays: b.reminder_days ?? 3,
-    })));
+    }));
+    setBills(hydratedBills);
+    void syncLocalBillReminders(hydratedBills.map((b) => ({
+      id: b.id, name: b.name, amount: b.amount, currency: b.currency, date: b.date, reminderDays: b.reminderDays, status: b.status,
+    }))).catch(() => {});
     setBillOccurrences((p.billOccurrences || []).map((x: any) => ({ ...x, amount: Number(x.amount || 0), due_date: String(x.due_date || "").slice(0, 10), status: x.status || "upcoming" })));
     setCategories((p.categories || []).map((c: any) => ({ id: c.id, name: c.name || "Other", type: c.type || "expense", budgetLimit: Number(c.budget_limit || 0) })));
     setBudgets((p.budgets || []).map((b: any) => ({ ...b, category: b.category || "Other", period_start: String(b.period_start || ""), amount: Number(b.amount || 0), carry_in: Number(b.carry_in || 0) })));
@@ -381,6 +414,10 @@ export function useAppEngine() {
       setProfile({ fullName: p.profile.full_name || "", email: p.profile.email || "", phone: p.profile.phone_number || "" });
       setCurrency(p.profile.currency || "INR");
       if (p.profile.theme === "dark" || p.profile.theme === "light") setThemeName(p.profile.theme);
+      setOnboardingCompleted(Boolean(p.profile.onboarding_completed));
+      setAiAssistantEnabled(Boolean(p.profile.ai_assistant_enabled));
+      setBiometricLockEnabled(Boolean(p.profile.biometric_lock_enabled));
+      setPrivacyHideBalances(Boolean(p.profile.privacy_hide_balances));
     }
     setMonthlyIncome(Number(p.profile?.monthly_income || 0));
     setMonthlyIncomeCurrency(p.profile?.monthly_income_currency || p.profile?.currency || "INR");
@@ -396,6 +433,11 @@ export function useAppEngine() {
     })));
     setConnectedSources((p.connectedSources || []).map((x: any) => ({
       id: x.id, kind: x.kind, provider: x.provider, label: x.label, status: x.status, meta: x.meta,
+    })));
+    setNetWorthSnapshots((p.netWorthSnapshots || []).map((x: any) => ({
+      id: x.id, snapshot_date: String(x.snapshot_date || "").slice(0, 10), currency: x.currency || "INR",
+      total_assets: Number(x.total_assets || 0), total_liabilities: Number(x.total_liabilities || 0),
+      net_worth: Number(x.net_worth || 0), breakdown: x.breakdown,
     })));
   };
 
@@ -431,26 +473,38 @@ export function useAppEngine() {
 
     (async () => {
       if (!cloud) { if (active) setProfileLoaded(true); return; }
-      const token = await rest.getAuthToken();
+      const [token, cached] = await Promise.all([
+        rest.getAuthToken(),
+        rest.apiCachedWorkspace(),
+      ]);
+      if (!active) return;
+
       if (!token) {
-        if (active) { setProfile(null); setAuthMode("login"); setProfileLoaded(true); }
+        setProfile(null);
+        setAuthMode("login");
+        setProfileLoaded(true);
         return;
       }
 
-      const [cached, meResult] = await Promise.all([
-        rest.apiCachedWorkspace(),
-        rest.apiMe().then((user) => ({ user, status: 200, rejected: false, message: "" })).catch(async (error: any) => {
+      if (cached?.profile) {
+        hydrateFromSync(cached);
+        setProfile({ fullName: cached.profile.full_name || "", email: cached.profile.email || "", phone: cached.profile.phone_number || "" });
+        setProfileLoaded(true);
+      }
+
+      const meResult = await rest.apiMe()
+        .then((user) => ({ user, status: 200, rejected: false, isLocked: false, message: "" }))
+        .catch(async (error: any) => {
           const status = Number(error?.status);
           const isLocked = status === 423;
           const rejected = [401, 403].includes(status);
           if (rejected) await rest.apiLogout();
           return { user: null as rest.AuthUser | null, status, rejected, isLocked, message: error?.message || "Please sign in again." };
-        }),
-      ]);
+        });
 
       if (!active) return;
 
-      if ((meResult as any).isLocked) {
+      if (meResult.isLocked) {
         setDeletionPending(true);
         setProfile(null);
         setAuthMode("login");
@@ -459,18 +513,11 @@ export function useAppEngine() {
         return;
       }
 
-      if (!meResult.rejected && cached?.profile) {
-        hydrateFromSync(cached);
-        setProfile({ fullName: cached.profile.full_name || "", email: cached.profile.email || "", phone: cached.profile.phone_number || "" });
-        if (!meResult.user) setOffline(true);
-        setProfileLoaded(true);
-      }
-
       if (meResult.user) {
         setDeletionPending(false);
         setProfile({ fullName: meResult.user.fullName, email: meResult.user.email, phone: meResult.user.phone || "" });
-        await refreshCloud(Boolean(cached?.profile));
-        if (active) setProfileLoaded(true);
+        setProfileLoaded(true);
+        void refreshCloud(true);
         void scheduleTask(() => {
           void rest.apiPrefetchTransactionPage().catch(() => undefined);
           void rest.apiPrefetchSubscriptionPlans().catch(() => undefined);
@@ -488,7 +535,10 @@ export function useAppEngine() {
         setAuthMode("login");
         setAuthError(meResult.message);
         setProfileLoaded(true);
-      } else if (!cached?.profile) {
+      } else if (cached?.profile) {
+        setOffline(true);
+        setProfileLoaded(true);
+      } else {
         setProfile(null);
         setAuthMode("login");
         setProfileLoaded(true);
@@ -617,6 +667,12 @@ export function useAppEngine() {
     else { setProfile(null); setAuthMode("login"); }
   };
 
+  const logoutAllDevices = () => guard(async () => {
+    if (cloud) await rest.apiLogoutAllDevices();
+    await logout();
+    setAuthInfo("Signed out from all devices. Sign in again to continue.");
+  });
+
   const deleteAccount = async () => {
     if (!cloud) { showAlert("Connection required", "Sign in to the server before deleting your account."); return; }
     if (offline) { showAlert("Connection required", "Reconnect to the server before scheduling account deletion."); return; }
@@ -632,10 +688,19 @@ export function useAppEngine() {
     }
   };
 
-  const updateProfile = (patch: { fullName?: string }) => guard(async () => {
+  const updateProfile = (patch: { fullName?: string; onboardingCompleted?: boolean; aiAssistantEnabled?: boolean; biometricLockEnabled?: boolean; privacyHideBalances?: boolean }) => guard(async () => {
     if (cloud) await rest.apiUpdateProfile(patch);
-    setProfile((current) => current ? { ...current, ...patch } : current);
-    notify("Profile updated", "Your profile changes were saved.");
+    if (patch.fullName !== undefined) setProfile((current) => current ? { ...current, fullName: patch.fullName || "" } : current);
+    if (patch.onboardingCompleted !== undefined) setOnboardingCompleted(patch.onboardingCompleted);
+    if (patch.aiAssistantEnabled !== undefined) setAiAssistantEnabled(patch.aiAssistantEnabled);
+    if (patch.biometricLockEnabled !== undefined) setBiometricLockEnabled(patch.biometricLockEnabled);
+    if (patch.privacyHideBalances !== undefined) setPrivacyHideBalances(patch.privacyHideBalances);
+    if (patch.fullName !== undefined) notify("Profile updated", "Your profile changes were saved.");
+  });
+  const saveNetWorthSnapshot = (input: { snapshot_date: string; currency: string; total_assets: number; total_liabilities: number; net_worth: number; breakdown?: any }) => guard(async () => {
+    await rest.apiSaveNetWorthSnapshot(input);
+    await refreshCloud();
+    notify("Snapshot saved", "Net worth history updated.");
   });
   const updateMonthlyIncome = (amount: number, incomeCurrency: string) => guard(async () => {
     if (!Number.isFinite(amount) || amount < 0 || !/^[A-Z]{3}$/.test(incomeCurrency)) throw new Error("Enter a valid monthly amount and three-letter currency code.");
@@ -661,6 +726,11 @@ export function useAppEngine() {
         currency: source?.currency || currency,
         ...(dest ? { to_amount: dest.currency === source?.currency ? val : Number(input.toAmount || 0), exchange_rate: input.exchangeRate } : {}),
         category: input.extra || (input.kind === "Transfer" ? "Transfer" : "Other"), title: input.name.trim(), description: input.name.trim(), note: input.note || "", date,
+        merchant: (input.merchant || "").trim(),
+        tags: Array.isArray(input.tags) ? input.tags : [],
+        status: input.status || "completed",
+        is_recurring: Boolean(input.isRecurring),
+        attachment_note: (input.attachmentNote || "").trim(),
       });
     } else if (input.kind === "Due") {
       await rest.apiCreate("dues", {
@@ -704,7 +774,7 @@ export function useAppEngine() {
     setSubpage("");
     notify("Transaction deleted", "It has been removed from your history.");
   });
-  const editTx = (id: string, patch: { title: string; kind?: Tx["kind"]; accountId?: string; toAccountId?: string | null; amount: number; currency?: string; category: string; date: string; note: string; toAmount?: number; exchangeRate?: number }) => guard(async () => {
+  const editTx = (id: string, patch: { title: string; kind?: Tx["kind"]; accountId?: string; toAccountId?: string | null; amount: number; currency?: string; category: string; date: string; note: string; toAmount?: number; exchangeRate?: number; merchant?: string; tags?: string[]; status?: "completed" | "pending"; isRecurring?: boolean; attachmentNote?: string }) => guard(async () => {
     await rest.apiUpdate("transactions", id, {
       title: patch.title,
       description: patch.title,
@@ -718,6 +788,11 @@ export function useAppEngine() {
       ...(patch.currency ? { currency: patch.currency } : {}),
       ...(patch.toAmount !== undefined ? { to_amount: patch.toAmount } : {}),
       ...(patch.exchangeRate !== undefined ? { exchange_rate: patch.exchangeRate } : {}),
+      ...(patch.merchant !== undefined ? { merchant: patch.merchant } : {}),
+      ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      ...(patch.isRecurring !== undefined ? { is_recurring: patch.isRecurring } : {}),
+      ...(patch.attachmentNote !== undefined ? { attachment_note: patch.attachmentNote } : {}),
     });
     await refreshCloud();
     setSubpage("");
@@ -835,10 +910,10 @@ export function useAppEngine() {
     await refreshCloud();
     notify("Contribution added", `${amount.toLocaleString("en-IN")} moved into your goal.`);
   });
-  const editGoal = (id: string, patch: { name: string; target_amount: number; current_amount: number; currency: string; target_date: string; priority: string }) => guard(async () => {
+  const editGoal = (id: string, patch: { name: string; target_amount: number; current_amount: number; currency: string; target_date: string; priority: string; is_completed?: boolean }) => guard(async () => {
     await rest.apiUpdate("goals", id, { ...patch, priority: patch.priority.toLowerCase() });
     await refreshCloud();
-    setSelected((prev: any) => prev && prev.id === id ? { ...prev, name: patch.name, target: patch.target_amount, saved: patch.current_amount, currency: patch.currency, date: patch.target_date, priority: (patch.priority.charAt(0).toUpperCase() + patch.priority.slice(1).toLowerCase()) as Priority } : prev);
+    setSelected((prev: any) => prev && prev.id === id ? { ...prev, name: patch.name, target: patch.target_amount, saved: patch.current_amount, currency: patch.currency, date: patch.target_date, priority: (patch.priority.charAt(0).toUpperCase() + patch.priority.slice(1).toLowerCase()) as Priority, ...(patch.is_completed !== undefined ? { isCompleted: patch.is_completed } : {}) } : prev);
     notify("Goal updated", patch.name);
   });
   const cyclePriority = (goalId: string) => guard(async () => {
@@ -989,16 +1064,16 @@ export function useAppEngine() {
     tab, setTab: selectTab, subpage, backLabel: subpageHistory.current[subpageHistory.current.length - 1] || tab, setSubpage, goBack, selected, setSelected, quickOpen, setQuickOpen, quickThoughtSeed, setQuickThoughtSeed, openQuickAdd, moreOpen, setMoreOpen, toast, setToast,
     smartAlerts, unreadAlertCount, readAlertIds, markAlertRead, markAllAlertsRead,
     currency, themeName, accounts, tx, dues, duePayments, assets, invTx, goals, goalContributions, bills, billPayments, billOccurrences, remainingBillAmount, budgets, categories, monthlyIncome, monthlyIncomeCurrency,
-    reconciliations, exchangeRates, importBatches, connectedSources, subscription, setSubscription, offline, balance, balanceByCurrency, convertedBalanceTotal, missingBalanceCurrencies,
+    reconciliations, exchangeRates, importBatches, connectedSources, netWorthSnapshots, onboardingCompleted, aiAssistantEnabled, biometricLockEnabled, privacyHideBalances, setOnboardingCompleted, setPrivacyHideBalances, subscription, setSubscription, offline, balance, balanceByCurrency, convertedBalanceTotal, missingBalanceCurrencies,
     monthCurrencyTotals, convertedMonthSummary, rateFor, convertToBase, budgetProgress, budgetAlerts, spendByAccount, spent, income, catTotals, categoryCurrencySpent, owe, owed, investedTotal, portfolioValue, monthlyBills, availableSavings, dueThisWeek, dueThisWeekByCurrency, overdueBills,
-    signUp, signIn, cancelAccountDeletion, resetPassword, resendVerification, logout, deleteAccount,
+    signUp, signIn, cancelAccountDeletion, resetPassword, resendVerification, logout, logoutAllDevices, deleteAccount,
     quickAdd, deleteTx, editTx, addAccount, updateAccount, reconcileAccount, removeAccount,
     addCategory, editCategory, deleteCategory, connectSource, disconnectSource,
     editDue, payDue, editDuePayment, deleteDuePayment, deleteDue,
     updateAsset, editAsset, deleteAsset, logInvestmentTx,
     contributeGoal, editGoal, cyclePriority, setPriority, deleteGoal,
     markBillPaid, skipBillOccurrence, editBill, deleteBill,
-    toggleTheme, toggleLocalTheme, changeCurrency, saveBudget, editBudget, deleteBudget, saveExchangeRate, editExchangeRate, deleteExchangeRate, exportData, exportTransactionsCsv, notify, updateProfile, updateMonthlyIncome,
+    toggleTheme, toggleLocalTheme, changeCurrency, saveBudget, editBudget, deleteBudget, saveExchangeRate, editExchangeRate, deleteExchangeRate, saveNetWorthSnapshot, exportData, exportTransactionsCsv, notify, updateProfile, updateMonthlyIncome,
   };
 }
 

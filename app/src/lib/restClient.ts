@@ -7,6 +7,7 @@
 // ============================================================
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as SecureStore from "expo-secure-store";
 import { NativeModules, Platform } from "react-native";
 import { injectWebPreconnect } from "./webScheduling";
 import { clearSmsBackgroundJobs } from "./smsBackgroundState";
@@ -67,6 +68,29 @@ async function storage() { return AsyncStorage; }
 
 export async function getAuthToken(): Promise<string | null> {
   if (tokenCache !== undefined) return tokenCache;
+  if (Platform.OS !== "web") {
+    try {
+      const secureVal = await SecureStore.getItemAsync(TOKEN_KEY);
+      if (secureVal) {
+        tokenCache = secureVal;
+        syncIosShortcutAuth(tokenCache);
+        return tokenCache;
+      }
+      // Migrate legacy token from AsyncStorage to hardware-backed SecureStore
+      const legacy = await AsyncStorage.getItem(TOKEN_KEY);
+      if (legacy) {
+        await SecureStore.setItemAsync(TOKEN_KEY, legacy);
+        await AsyncStorage.removeItem(TOKEN_KEY);
+        tokenCache = legacy;
+        syncIosShortcutAuth(tokenCache);
+        return tokenCache;
+      }
+      tokenCache = null;
+      return null;
+    } catch {
+      // Fallback to AsyncStorage only if SecureStore is unavailable on a specific runtime
+    }
+  }
   const s = await storage();
   tokenCache = s ? await s.getItem(TOKEN_KEY) : null;
   if (tokenCache) syncIosShortcutAuth(tokenCache);
@@ -75,6 +99,16 @@ export async function getAuthToken(): Promise<string | null> {
 export async function setAuthToken(token: string | null) {
   tokenCache = token;
   syncIosShortcutAuth(token);
+  if (Platform.OS !== "web") {
+    try {
+      if (token) await SecureStore.setItemAsync(TOKEN_KEY, token);
+      else await SecureStore.deleteItemAsync(TOKEN_KEY);
+      await AsyncStorage.removeItem(TOKEN_KEY).catch(() => {});
+      return;
+    } catch {
+      // Fall through to AsyncStorage if SecureStore is unavailable
+    }
+  }
   const s = await storage();
   if (!s) return;
   if (token) await s.setItem(TOKEN_KEY, token);
@@ -177,6 +211,7 @@ export interface SyncPayload {
   reconciliations?: any[];
   exchangeRates?: any[];
   importBatches?: any[];
+  netWorthSnapshots?: any[];
   storage: string;
   offline?: boolean;
 }
@@ -203,7 +238,7 @@ export async function apiCachedWorkspace() {
 
 export interface TransactionPageFilters {
   page: number; limit?: number; startDate?: string; endDate?: string; type?: string; category?: string;
-  source?: string; accountId?: string; search?: string;
+  source?: string; status?: string; tag?: string; merchant?: string; accountId?: string; search?: string;
 }
 export interface TransactionPage { data: any[]; total: number; page: number; limit: number; hasMore: boolean }
 export const apiTransactionPage = (filters: TransactionPageFilters, options?: { priority?: "high" | "auto" | "low" }) => {
@@ -346,8 +381,56 @@ export const apiReconcileAccount = (id: string, actual_balance: number, note: st
   request(`/api/accounts/${id}/reconcile`, { method: "POST", body: { actual_balance, note } });
 
 // ---------- profile ----------
-export const apiUpdateProfile = (patch: { fullName?: string; currency?: string; monthlyIncome?: number; monthlyIncomeCurrency?: string; theme?: "dark" | "light" }) =>
-  request("/api/profile", { method: "PUT", body: patch });
+export const apiUpdateProfile = (patch: {
+  fullName?: string;
+  currency?: string;
+  monthlyIncome?: number;
+  monthlyIncomeCurrency?: string;
+  theme?: "dark" | "light";
+  onboardingCompleted?: boolean;
+  aiAssistantEnabled?: boolean;
+  biometricLockEnabled?: boolean;
+  privacyHideBalances?: boolean;
+}) => request("/api/profile", { method: "PUT", body: patch });
+
+export const apiLogoutAllDevices = () => request<{ ok: boolean }>("/api/auth/logout-all", { method: "POST" });
+export const apiAuditLogs = () => request<Array<{ id: string; event_type: string; metadata: any; created_at: string }>>("/api/security/audit-logs");
+export const apiCheckDuplicateTransaction = (input: { amount: number; type: string; date: string; account_id?: string; description?: string }) =>
+  request<{ potentialDuplicates: any[] }>("/api/transactions/check-duplicate", { method: "POST", body: input });
+export const apiSaveNetWorthSnapshot = (input: { snapshot_date: string; currency: string; total_assets: number; total_liabilities: number; net_worth: number; breakdown?: any }) =>
+  request("/api/net-worth/snapshots", { method: "POST", body: input });
+
+// ---------- AI Financial Assistant & Backup/Restore ----------
+export interface AiAssistantResponse {
+  intent: string;
+  answer: string;
+  facts: Array<{ label: string; value: string }>;
+  currency: string;
+  generatedAt: string;
+  source: string;
+}
+export interface AiParsedTransaction {
+  type: "expense" | "income" | "transfer";
+  amount: number;
+  currency: string;
+  merchant: string;
+  description: string;
+  category: string;
+  accountId: string | null;
+  accountName: string | null;
+  date: string;
+  tags: string[];
+  confidence: "high" | "partial";
+}
+export const apiAiAssistant = (question: string) =>
+  request<AiAssistantResponse>("/api/ai/assistant", { method: "POST", body: { question } });
+export const apiAiParseTransaction = (text: string) =>
+  request<{ suggestion: AiParsedTransaction; requiresConfirmation: boolean }>("/api/ai/parse-transaction", { method: "POST", body: { text } });
+
+export const apiBackupExport = (passphrase = "") =>
+  request<any>("/api/backup/export", { method: "POST", body: { passphrase } });
+export const apiBackupRestore = (backup: any, passphrase = "", confirm = false) =>
+  request<any>("/api/backup/restore", { method: "POST", body: { backup, passphrase, confirm } });
 
 export const apiSourceCatalogue = () => request<SourceCatalogue>("/api/sources/catalogue");
 export const apiConnectSource = (kind: "broker" | "card", provider: string, label?: string, apiKey?: string) =>

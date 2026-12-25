@@ -1,6 +1,8 @@
 const express = require("express");
 const db = require("../db");
 const { requireAuth } = require("../core/auth");
+const { sanitizeServerError } = require("../core/errors");
+const { logSecurityEvent } = require("../service/audit.service");
 const { ownedAccount } = require("../service/accounts.service");
 const { PLANS } = require("../service/catalogs");
 
@@ -20,10 +22,10 @@ const isValidIsoDate = (value) => {
 const ENTITIES = {
   accounts: ["name", "type", "balance", "currency", "institution_name", "account_mask"],
   exchange_rates: ["from_currency", "to_currency", "rate", "effective_on"],
-  transactions: ["account_id", "to_account_id", "type", "amount", "currency", "to_amount", "to_currency", "exchange_rate", "category", "date", "note", "description"],
+  transactions: ["account_id", "to_account_id", "type", "amount", "currency", "to_amount", "to_currency", "exchange_rate", "category", "date", "note", "description", "merchant", "tags", "status", "is_recurring", "attachment_note"],
   dues: ["person_name", "amount", "currency", "paid_amount", "direction", "due_date", "note"],
   investments: ["asset_name", "type", "currency", "invested_amount", "current_value", "purchase_date"],
-  goals: ["name", "target_amount", "currency", "current_amount", "target_date", "priority"],
+  goals: ["name", "target_amount", "currency", "current_amount", "target_date", "priority", "is_completed"],
   bills: ["name", "amount", "currency", "category", "frequency", "next_due_date", "anchor_day", "anchor_month", "account_id", "status", "reminder_days"],
   categories: ["name", "type", "budget_limit"],
   due_payments: ["due_id", "amount", "currency", "note", "date"],
@@ -36,7 +38,7 @@ const ENTITIES = {
 router.get("/sync", requireAuth, async (req, res) => {
   try {
     const uidv = req.user.sub;
-    const [profile, accounts, transactions, dues, investments, goals, bills, categories, budgets, duePayments, billPayments, billOccurrences, invTx, goalContributions, connectedSources, reconciliations, exchangeRates, importBatches] = await Promise.all([
+    const [profile, accounts, transactions, dues, investments, goals, bills, categories, budgets, duePayments, billPayments, billOccurrences, invTx, goalContributions, connectedSources, reconciliations, exchangeRates, importBatches, netWorthSnapshots] = await Promise.all([
       db.findProfile(uidv),
       db.list("accounts", uidv),
       db.list("transactions", uidv),
@@ -55,15 +57,16 @@ router.get("/sync", requireAuth, async (req, res) => {
       db.list("account_reconciliations", uidv),
       db.list("exchange_rates", uidv),
       db.listImportBatches(uidv),
+      db.listNetWorthSnapshots ? db.listNetWorthSnapshots(uidv) : Promise.resolve([]),
     ]);
     res.json({
       profile, accounts, transactions, dues, investments, goals, bills, categories, budgets,
       duePayments, billPayments, billOccurrences, invTx, goalContributions, connectedSources,
-      reconciliations, exchangeRates, importBatches,
+      reconciliations, exchangeRates, importBatches, netWorthSnapshots,
       storage: "supabase-postgres",
     });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: sanitizeServerError(e) });
   }
 });
 
@@ -79,16 +82,70 @@ router.get("/transactions/page", requireAuth, async (req, res) => {
     const type = String(req.query.type || "");
     const category = String(req.query.category || "").trim().slice(0, 100);
     const source = String(req.query.source || "");
+    const status = String(req.query.status || "");
+    const tag = String(req.query.tag || "").trim().slice(0, 40);
+    const merchant = String(req.query.merchant || "").trim().slice(0, 100);
     const accountId = String(req.query.accountId || "");
     if (type && !["income", "expense", "transfer"].includes(type)) return res.status(400).json({ error: "Choose a valid transaction type." });
     if (source && !["manual", "csv", "sms", "bill_payment"].includes(source)) return res.status(400).json({ error: "Choose a valid transaction source." });
+    if (status && !["completed", "pending"].includes(status)) return res.status(400).json({ error: "Choose a valid transaction status." });
     if (accountId && !UUID_RE.test(accountId)) return res.status(400).json({ error: "Choose a valid account." });
     const result = await db.listTransactionPage(req.user.sub, {
-      page, limit, startDate, endDate, type, category, source,
+      page, limit, startDate, endDate, type, category, source, status, tag, merchant,
       accountId, search: String(req.query.search || ""),
     });
     res.json({ ...result, hasMore: result.page * result.limit < result.total });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  } catch (e) { res.status(500).json({ error: sanitizeServerError(e) }); }
+});
+
+router.post("/transactions/check-duplicate", requireAuth, async (req, res) => {
+  try {
+    const amount = Number(req.body?.amount);
+    const type = String(req.body?.type || "");
+    const date = String(req.body?.date || "");
+    const accountId = String(req.body?.account_id || "");
+    const description = String(req.body?.description || "").trim().toLowerCase();
+    if (!(amount > 0) || !["income", "expense", "transfer"].includes(type) || !isValidIsoDate(date)) {
+      return res.json({ potentialDuplicates: [] });
+    }
+    const existing = await db.list("transactions", req.user.sub);
+    const targetMs = new Date(`${date}T12:00:00Z`).getTime();
+    const matches = existing.filter((item) => {
+      if (item.type !== type || Math.abs(Number(item.amount) - amount) > 0.01) return false;
+      if (accountId && item.account_id !== accountId) return false;
+      const diffDays = Math.abs(new Date(`${String(item.date).slice(0, 10)}T12:00:00Z`).getTime() - targetMs) / 86400000;
+      if (diffDays > 3) return false;
+      const itemDesc = String(item.description || item.merchant || "").trim().toLowerCase();
+      return !description || !itemDesc || itemDesc.includes(description) || description.includes(itemDesc) || diffDays <= 1;
+    }).slice(0, 5);
+    res.json({ potentialDuplicates: matches });
+  } catch (e) {
+    res.status(500).json({ error: sanitizeServerError(e) });
+  }
+});
+
+router.post("/net-worth/snapshots", requireAuth, async (req, res) => {
+  try {
+    const snapshotDate = String(req.body?.snapshot_date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const currency = String(req.body?.currency || "INR").toUpperCase();
+    const totalAssets = Number(req.body?.total_assets);
+    const totalLiabilities = Number(req.body?.total_liabilities);
+    const netWorth = Number(req.body?.net_worth);
+    if (!isValidIsoDate(snapshotDate) || !/^[A-Z]{3}$/.test(currency) || !Number.isFinite(totalAssets) || !Number.isFinite(totalLiabilities) || !Number.isFinite(netWorth)) {
+      return res.status(400).json({ error: "Enter valid net worth snapshot totals." });
+    }
+    const saved = await db.upsertNetWorthSnapshot(req.user.sub, {
+      snapshot_date: snapshotDate,
+      currency,
+      total_assets: totalAssets,
+      total_liabilities: totalLiabilities,
+      net_worth: netWorth,
+      breakdown: req.body?.breakdown && typeof req.body.breakdown === "object" ? req.body.breakdown : {},
+    });
+    res.json(saved);
+  } catch (e) {
+    res.status(500).json({ error: sanitizeServerError(e, "Could not save net worth snapshot.") });
+  }
 });
 
 router.get("/import-batches", requireAuth, async (req, res) => {
@@ -159,6 +216,11 @@ for (const [entity, fields] of Object.entries(ENTITIES)) {
       }
       if (table === "transactions") {
         row.description = row.description || req.body.title || row.category || "";
+        row.merchant = String(row.merchant || "").trim().slice(0, 120);
+        row.status = row.status === "pending" ? "pending" : "completed";
+        row.is_recurring = Boolean(row.is_recurring);
+        row.attachment_note = String(row.attachment_note || "").trim().slice(0, 500);
+        row.tags = Array.isArray(row.tags) ? [...new Set(row.tags.map((t) => String(t).trim().slice(0, 40)).filter(Boolean))].slice(0, 10) : [];
         if (!["income", "expense", "transfer"].includes(row.type)) return res.status(400).json({ error: "Choose a valid transaction type." });
         if (!isValidIsoDate(String(row.date || ""))) return res.status(400).json({ error: "Enter a valid transaction date." });
         if (!Number.isFinite(Number(row.amount)) || !(Number(row.amount) > 0)) return res.status(400).json({ error: "Amount must be a finite value greater than zero." });
@@ -313,6 +375,9 @@ for (const [entity, fields] of Object.entries(ENTITIES)) {
           || !isValidIsoDate(String(nextBill.next_due_date || ""))) {
           return res.status(400).json({ error: "Enter a bill name, valid amount, frequency, and next due date." });
         }
+        if (patch.amount !== undefined && Number(patch.amount) !== Number(row.amount)) {
+          patch.previous_amount = Number(row.amount);
+        }
         patch.currency = nextBill.currency;
         patch.account_id = nextBill.account_id || null;
       }
@@ -325,6 +390,14 @@ for (const [entity, fields] of Object.entries(ENTITIES)) {
       }
       if (table === "transactions") {
         const next = { ...row, ...patch };
+        if (next.status !== undefined && !["completed", "pending"].includes(next.status)) return res.status(400).json({ error: "Choose a valid transaction status." });
+        next.status = next.status === "pending" ? "pending" : "completed";
+        if (next.merchant !== undefined) next.merchant = String(next.merchant || "").trim().slice(0, 120);
+        if (next.attachment_note !== undefined) next.attachment_note = String(next.attachment_note || "").trim().slice(0, 500);
+        if (next.is_recurring !== undefined) next.is_recurring = Boolean(next.is_recurring);
+        if (next.tags !== undefined) {
+          next.tags = Array.isArray(next.tags) ? [...new Set(next.tags.map((t) => String(t).trim().slice(0, 40)).filter(Boolean))].slice(0, 10) : [];
+        }
         if (!["income", "expense", "transfer"].includes(next.type)) return res.status(400).json({ error: "Choose a valid transaction type." });
         if (!isValidIsoDate(String(next.date || ""))) return res.status(400).json({ error: "Enter a valid transaction date." });
         if (!Number.isFinite(Number(next.amount)) || !(Number(next.amount) > 0)) return res.status(400).json({ error: "Amount must be a finite value greater than zero." });
@@ -526,7 +599,7 @@ router.post("/goals/:id/contribute", requireAuth, async (req, res) => {
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-// Profile update (currency, monthly income, name)
+// Profile update (currency, monthly income, name, theme, onboarding, privacy & AI consent)
 router.put("/profile", requireAuth, async (req, res) => {
   try {
     const patch = {};
@@ -541,6 +614,16 @@ router.put("/profile", requireAuth, async (req, res) => {
       patch.currency = currency;
     }
     if (["dark", "light"].includes(req.body.theme)) patch.theme = req.body.theme;
+    if (typeof req.body.onboardingCompleted === "boolean") patch.onboarding_completed = req.body.onboardingCompleted;
+    if (typeof req.body.aiAssistantEnabled === "boolean") {
+      patch.ai_assistant_enabled = req.body.aiAssistantEnabled;
+      await logSecurityEvent(req.user.sub, req.body.aiAssistantEnabled ? "ai_consent_granted" : "ai_consent_revoked", {}, req);
+    }
+    if (typeof req.body.biometricLockEnabled === "boolean") {
+      patch.biometric_lock_enabled = req.body.biometricLockEnabled;
+      await logSecurityEvent(req.user.sub, req.body.biometricLockEnabled ? "biometric_lock_enabled" : "biometric_lock_disabled", {}, req);
+    }
+    if (typeof req.body.privacyHideBalances === "boolean") patch.privacy_hide_balances = req.body.privacyHideBalances;
     if (req.body.monthlyIncome !== undefined) {
       const monthlyIncome = Number(req.body.monthlyIncome);
       if (!Number.isFinite(monthlyIncome) || monthlyIncome < 0) return res.status(400).json({ error: "Enter a valid monthly income amount." });
@@ -551,7 +634,7 @@ router.put("/profile", requireAuth, async (req, res) => {
       patch.monthly_income_currency = incomeCurrency;
     }
     res.json(await db.upsertProfile(req.user.sub, patch));
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  } catch (e) { res.status(500).json({ error: sanitizeServerError(e, "Could not update profile.") }); }
 });
 
 module.exports = router;

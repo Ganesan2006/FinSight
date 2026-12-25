@@ -18,7 +18,9 @@
       "supportsTablet": true
     },
     "android": {
-      "permissions": ["android.permission.POST_NOTIFICATIONS"],
+      "permissions": [
+        "android.permission.POST_NOTIFICATIONS"
+      ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#05130d"
@@ -29,6 +31,10 @@
       "bundler": "metro",
       "favicon": "./assets/favicon.png"
     },
-    "plugins": ["expo-notifications", "./plugins/withIosSmsBridge"]
+    "plugins": [
+      "expo-notifications",
+      "./plugins/withIosSmsBridge",
+      "expo-secure-store"
+    ]
   }
 }

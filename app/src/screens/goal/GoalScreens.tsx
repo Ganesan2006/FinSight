@@ -17,7 +17,9 @@ const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "SGD"];
 const prioTone = (p: Priority): "primary" | "neutral" | "error" => (p === "Essential" ? "primary" : p === "Flexible" ? "error" : "neutral");
 
 export function GoalTab({ E, ctx }: ScreenProps) {
-  const currencies = [...new Set(E.goals.map((goal) => goal.currency))].sort();
+  const activeGoals = E.goals.filter((g) => !g.isCompleted && g.saved < g.target);
+  const completedGoals = E.goals.filter((g) => g.isCompleted || g.saved >= g.target);
+  const currencies = [...new Set(activeGoals.map((goal) => goal.currency))].sort();
   return (
     <>
       <Header ctx={ctx} title="Goals with a plan" sub="Your future, one contribution at a time." />
@@ -25,7 +27,7 @@ export function GoalTab({ E, ctx }: ScreenProps) {
         <View style={[ctx.s.targetIcon, { backgroundColor: "rgba(255,255,255,0.18)" }]}><Target color={ctx.T.heroText} size={19} /></View>
         <View style={{ flex: 1, minWidth: 112 }}>
           <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>Monthly savings available</Text>
-          <Text style={[ctx.s.availableAmount, { color: ctx.T.heroText }]}>{ctx.money(E.availableSavings)}</Text>
+          <Text style={[ctx.s.availableAmount, { color: ctx.T.heroText }]}>{E.privacyHideBalances ? "••••••" : ctx.money(E.availableSavings)}</Text>
         </View>
         <Pressable style={[ctx.s.planButton, { backgroundColor: ctx.T.onPrimaryContainer }]} onPress={() => { E.setSelected({ conflictCurrency: E.currency }); E.setSubpage("Goal conflict analysis"); }}>
           <Sparkles size={13} color={ctx.T.primaryContainer} /><Text style={[ctx.s.planLabel, { color: ctx.T.primaryContainer }]}>Analyze</Text>
@@ -33,7 +35,7 @@ export function GoalTab({ E, ctx }: ScreenProps) {
       </Glass>
 
       {currencies.map((currency) => {
-        const goals = E.goals.filter((goal) => goal.currency === currency);
+        const goals = activeGoals.filter((goal) => goal.currency === currency);
         const conversion = E.rateFor(E.currency, currency);
         const comparable = conversion !== null;
         const available = comparable ? E.availableSavings * (conversion || 0) : 0;
@@ -95,6 +97,25 @@ export function GoalTab({ E, ctx }: ScreenProps) {
           <EmptyState ctx={ctx} text="Add a goal in any currency to start planning." />
           <PrimaryButton ctx={ctx} label="Add goal" onPress={() => E.setSubpage("Add goal")} />
         </Glass>
+      )}
+      {completedGoals.length > 0 && (
+        <>
+          <Section ctx={ctx} title="Completed goals history" right={`${completedGoals.length} achieved`} />
+          <Glass ctx={ctx} style={ctx.s.card}>
+            {completedGoals.map((goal) => (
+              <Row
+                key={goal.id}
+                ctx={ctx}
+                icon={CheckCircle2}
+                title={goal.name}
+                sub={`Target ${ctx.fmtDate(goal.date)} · ${goal.priority}`}
+                amount={`${ctx.money(goal.saved, goal.currency)} / ${ctx.money(goal.target, goal.currency)}`}
+                color={ctx.T.link}
+                onPress={() => { E.setSelected(goal); E.setSubpage("Goal detail"); }}
+              />
+            ))}
+          </Glass>
+        </>
       )}
     </>
   );

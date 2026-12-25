@@ -43,6 +43,12 @@ jobs:
         working-directory: app
         run: npm ci
 
+      - name: Run TypeScript & frontend unit tests
+        working-directory: app
+        run: |
+          npx tsc --noEmit
+          npm test
+
       - name: Validate backend URL secret
         env:
           EXPO_PUBLIC_API_URL: ${{ secrets.EXPO_PUBLIC_API_URL }}
@@ -95,10 +101,18 @@ jobs:
             echo "Release build produced no APK files."
             exit 1
           fi
+          apksigner_bin="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
           for apk in "${apks[@]}"; do
             unzip -tq "$apk" >/dev/null
+            if [ -n "$apksigner_bin" ]; then
+              "$apksigner_bin" verify --print-certs "$apk"
+            fi
             ls -lh "$apk"
           done
+
+      - name: Clean up release keystore
+        if: always()
+        run: rm -f app/android/app/release.keystore
 
       - name: Publish directly downloadable APK files
         uses: softprops/action-gh-release@v2

@@ -31,6 +31,9 @@ CREATE TABLE public.profiles (
   monthly_income NUMERIC(15,2) NOT NULL DEFAULT 0,
   avatar_url TEXT,
   onboarding_completed BOOLEAN NOT NULL DEFAULT FALSE,
+  ai_assistant_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  biometric_lock_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  privacy_hide_balances BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -100,6 +103,11 @@ CREATE TABLE public.transactions (
   date DATE NOT NULL DEFAULT CURRENT_DATE,
   source TEXT NOT NULL DEFAULT 'manual',
   sms_fingerprint TEXT,
+  merchant TEXT NOT NULL DEFAULT '',
+  tags TEXT[] NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'completed' CHECK (status IN ('completed', 'pending')),
+  is_recurring BOOLEAN NOT NULL DEFAULT FALSE,
+  attachment_note TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -172,7 +180,7 @@ CREATE INDEX idx_due_payments_due ON public.due_payments(due_id);
 -- ============================================================
 -- 5. INVESTMENTS
 -- ============================================================
-CREATE TYPE public.investment_type AS ENUM ('stocks', 'mutual_funds', 'gold', 'fd', 'crypto', 'real_estate', 'other');
+CREATE TYPE public.investment_type AS ENUM ('stocks', 'mutual_funds', 'etf', 'gold', 'fd', 'crypto', 'real_estate', 'other');
 
 CREATE TABLE public.investments (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
