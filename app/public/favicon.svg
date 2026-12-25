@@ -1,0 +1,73 @@
+<svg viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Finsight Logo">
+  <style>
+    :root {
+      --bg-base: #05130d;
+      --bg-glow: rgba(16, 185, 129, 0.22);
+      --rim-stroke: rgba(52, 211, 153, 0.35);
+      --f-top: #6ee7b7;
+      --f-mid: #10b981;
+      --f-bot: #059669;
+      --f-edge: rgba(167, 243, 208, 0.55);
+      --wave-outer: #00ff88;
+      --wave-mid: #34d399;
+      --arc-core: #ecfdf5;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg-base: #f6fcf9;
+        --bg-glow: rgba(16, 185, 129, 0.14);
+        --rim-stroke: rgba(16, 185, 129, 0.3);
+        --f-top: #10b981;
+        --f-mid: #059669;
+        --f-bot: #047857;
+        --f-edge: rgba(4, 120, 87, 0.55);
+        --wave-outer: #00d97e;
+        --wave-mid: #059669;
+        --arc-core: #a7f3d0;
+      }
+    }
+  </style>
+  <defs>
+    <radialGradient id="bgRadial" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="var(--bg-glow)" />
+      <stop offset="100%" stop-color="var(--bg-base)" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="fFill" x1="0" y1="114" x2="0" y2="400" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="var(--f-top)" />
+      <stop offset="45%" stop-color="var(--f-mid)" />
+      <stop offset="100%" stop-color="var(--f-bot)" />
+    </linearGradient>
+    <clipPath id="squircleClip">
+      <rect x="12" y="12" width="488" height="488" rx="108" />
+    </clipPath>
+  </defs>
+  <g clip-path="url(#squircleClip)">
+    <rect x="12" y="12" width="488" height="488" rx="108" fill="var(--bg-base)" />
+    <rect x="12" y="12" width="488" height="488" rx="108" fill="url(#bgRadial)" />
+    <rect x="13.25" y="13.25" width="485.5" height="485.5" rx="106.75" stroke="var(--rim-stroke)" stroke-width="2.5" />
+    <polygon
+      points="157,109 372,109 349,171 223,171 223,229 328,229 307,287 223,287 223,388 157,407"
+      stroke="var(--wave-outer)"
+      stroke-width="3.5"
+      stroke-linejoin="round"
+      fill="none"
+      opacity="0.7"
+    />
+    <polygon
+      points="162,114 366,114 346,166 218,166 218,234 322,234 304,282 218,282 218,384 162,400"
+      fill="url(#fFill)"
+      stroke="var(--f-edge)"
+      stroke-width="1.5"
+      stroke-linejoin="round"
+    />
+    <path
+      d="M 162 114 L 366 114 L 346 166"
+      stroke="var(--arc-core)"
+      stroke-width="3.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      fill="none"
+      opacity="0.9"
+    />
+  </g>
+</svg>

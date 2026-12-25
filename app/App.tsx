@@ -15,6 +15,7 @@ import {
   Tags, Target, TrendingUp, Wallet, X, Zap,
 } from "lucide-react-native";
 import { Badge, Chips, Ctx, DateField, Field, GhostButton, Glass } from "./src/components/glass/primitives";
+import { FinsightLogo } from "./src/components/ui/FinsightLogo";
 import { AdaptiveDialog, ConfirmDialog } from "./src/components/web/WebDialog";
 import { WebSpinner } from "./src/components/web/WebSpinner";
 import { StartupSmsPrompt } from "./src/components/sms/StartupSmsPrompt";
@@ -243,9 +244,7 @@ function AppRoot() {
       <SafeAreaView style={ctx.s.safe} edges={["top", "left", "right"]}>
         <View style={[ctx.s.bg, { justifyContent: "center", alignItems: "center", gap: 14 }]}>
           <AmbientOrbs ctx={ctx} />
-          <View style={[ctx.s.mark, { width: 64, height: 64, borderRadius: RADII.lg }]}>
-            <Wallet size={28} color={PURE_WHITE} />
-          </View>
+          <FinsightLogo size={68} theme={E.themeName} animated />
           <Text style={[TYPOGRAPHY.headlineMd, { color: ctx.T.onSurface }]}>Finsight</Text>
           <WebSpinner label="Loading your workspace" color={PALETTE.emeraldPrimary} />
           <Text style={ctx.s.sub}>Loading your workspace…</Text>
@@ -410,7 +409,7 @@ function AppRoot() {
                 <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 18 }}>
                   <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 6, paddingTop: 4 }}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                      <View style={ctx.s.mark}><Wallet size={17} color={PURE_WHITE} /></View>
+                      <FinsightLogo size={36} theme={E.themeName} animated />
                       <Text style={ctx.s.brand}>Finsight</Text>
                     </View>
                     {E.syncing && !E.offline && <Badge ctx={ctx} label="Syncing" tone="primary" />}
@@ -515,7 +514,7 @@ function AppRoot() {
                     </Pressable>
                   ) : (
                     <>
-                      <View style={ctx.s.mark}><Wallet size={16} color={PURE_WHITE} /></View>
+                      <FinsightLogo size={ctx.layout.isCompact ? 32 : 36} theme={E.themeName} animated />
                       <Text style={ctx.s.brand} numberOfLines={1}>Finsight</Text>
                       {E.syncing && !E.offline && <Badge ctx={ctx} label="Syncing" tone="primary" />}
                       <View style={{ flex: 1, minWidth: 4 }} />
@@ -1105,9 +1104,7 @@ function AuthGate({ E, ctx }: { E: Engine; ctx: Ctx }) {
               {/* Top Brand + Theme Toggle */}
               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 24 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                  <View style={[ctx.s.mark, { width: 38, height: 38, borderRadius: RADII.default }]}>
-                    <Wallet size={20} color={PURE_WHITE} />
-                  </View>
+                  <FinsightLogo size={42} theme={E.themeName} animated />
                   <Text style={ctx.s.brand}>Finsight</Text>
                 </View>
                 <Pressable

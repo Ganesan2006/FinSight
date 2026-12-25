@@ -67,9 +67,9 @@ export function StartupSmsPrompt({ E, ctx }: { E: Engine; ctx: Ctx }) {
           );
         }
         if (!hasPendingWork) {
-          // Only auto-prompt on Android when the user already has an account and unscanned SMS exist.
-          // Web/iOS/first-time users can trigger SMS paste/import anytime from Settings without startup modal fatigue.
-          if (Platform.OS !== "android" || E.accounts.length === 0) return;
+          // Only auto-prompt on Android when no pending review work exists.
+          // Web/iOS users can still paste SMS anytime from Settings without startup modal fatigue.
+          if (Platform.OS !== "android") return;
           if (watermark > 0) {
             const hasNew = await hasUnscannedAndroidSms(watermark);
             if (!hasNew || cancelled) return;

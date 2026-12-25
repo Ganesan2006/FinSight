@@ -1,13 +1,15 @@
 {
   "expo": {
-    "name": "Finance Copilot",
+    "name": "Finsight",
     "slug": "finance-copilot",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
+    "icon": "./assets/icon.png",
     "splash": {
+      "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#0b1020"
+      "backgroundColor": "#05130d"
     },
     "assetBundlePatterns": [
       "**/*"
@@ -18,12 +20,14 @@
     "android": {
       "permissions": ["android.permission.POST_NOTIFICATIONS"],
       "adaptiveIcon": {
-        "backgroundColor": "#0b1020"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#05130d"
       },
       "package": "com.anonymous.financecopilot"
     },
     "web": {
-      "bundler": "metro"
+      "bundler": "metro",
+      "favicon": "./assets/favicon.png"
     },
     "plugins": ["expo-notifications", "./plugins/withIosSmsBridge"]
   }

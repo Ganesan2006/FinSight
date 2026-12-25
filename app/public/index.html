@@ -7,6 +7,7 @@
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#030104" />
     <title>Finsight — Personal Finance Workspace</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Alata&family=Instrument+Sans:wght@400;600;700&family=Red+Hat+Mono:wght@500;600&display=swap" rel="stylesheet" />
@@ -154,18 +155,47 @@
           var(--fs-canvas);
       }
       .fs-boot-mark {
-        width: 56px;
-        height: 56px;
-        border-radius: 20px;
-        border: 1px solid rgba(255, 255, 255, 0.24);
-        background: #148251;
-        box-shadow: 0 12px 30px rgba(20, 130, 81, 0.34);
+        width: 64px;
+        height: 64px;
         display: grid;
         place-items: center;
-        color: #FFFFFF;
-        font-family: "Alata", sans-serif;
-        font-weight: 400;
-        font-size: 24px;
+      }
+      .fs-logo-arc-primary {
+        stroke-dasharray: 180 320;
+        stroke-dashoffset: 0;
+        animation: fs-logo-race-cw 2s linear infinite;
+      }
+      .fs-logo-arc-secondary {
+        stroke-dasharray: 120 380;
+        stroke-dashoffset: -250;
+        animation: fs-logo-race-cw 2s linear infinite;
+      }
+      .fs-logo-aura {
+        animation: fs-logo-aura-breathe 2s ease-in-out infinite;
+      }
+      .fs-logo-shimmer {
+        animation: fs-logo-shimmer-sweep 2.4s ease-in-out infinite;
+      }
+      @keyframes fs-logo-race-cw {
+        to { stroke-dashoffset: -1000; }
+      }
+      @keyframes fs-logo-aura-breathe {
+        0%, 100% { opacity: 0.62; }
+        50% { opacity: 0.95; }
+      }
+      @keyframes fs-logo-shimmer-sweep {
+        0% { transform: translateY(-280px); opacity: 0; }
+        20% { opacity: 0.35; }
+        80% { opacity: 0.35; }
+        100% { transform: translateY(320px); opacity: 0; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .fs-logo-arc-primary,
+        .fs-logo-arc-secondary,
+        .fs-logo-aura,
+        .fs-logo-shimmer {
+          animation: none;
+        }
       }
       .fs-boot-title {
         font-family: "Alata", sans-serif;
@@ -405,7 +435,21 @@
     </noscript>
     <div id="root">
       <div class="fs-boot-shell" aria-live="polite">
-        <div class="fs-boot-mark" aria-hidden="true">F</div>
+        <div class="fs-boot-mark" aria-hidden="true">
+          <svg viewBox="0 0 512 512" width="64" height="64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="fsBootFill" x1="0" y1="114" x2="0" y2="400" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#6ee7b7" />
+                <stop offset="45%" stop-color="#10b981" />
+                <stop offset="100%" stop-color="#059669" />
+              </linearGradient>
+            </defs>
+            <rect x="12" y="12" width="488" height="488" rx="108" fill="#05130d" stroke="rgba(52,211,153,0.32)" stroke-width="2.5" />
+            <polygon points="157,109 372,109 349,171 223,171 223,229 328,229 307,287 223,287 223,388 157,407" stroke="#00ff88" stroke-width="3.5" stroke-linejoin="round" fill="none" opacity="0.7" />
+            <polygon points="162,114 366,114 346,166 218,166 218,234 322,234 304,282 218,282 218,384 162,400" fill="url(#fsBootFill)" stroke="rgba(167,243,208,0.5)" stroke-width="1.5" stroke-linejoin="round" />
+            <path class="fs-logo-arc-primary" d="M 162 114 L 366 114 L 346 166 L 218 166 L 218 234 L 322 234 L 304 282 L 218 282 L 218 384 L 162 400 Z" pathLength="1000" stroke="#ecfdf5" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+          </svg>
+        </div>
         <div class="fs-boot-title">Finsight</div>
         <div class="fs-boot-sub">Preloading your workspace…</div>
       </div>

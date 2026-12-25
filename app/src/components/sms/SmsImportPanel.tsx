@@ -126,8 +126,17 @@ export function useSmsImportFlow(E: Engine) {
     );
   };
 
+  const isSignedIn = E.profileLoaded && Boolean(E.profile?.fullName);
+
   useEffect(() => {
-    if (!E.profileLoaded) return;
+    if (!isSignedIn) {
+      setSmsCandidates([]);
+      setSmsMessage("");
+      setSmsScanSummary("");
+      setRetryableJobId(null);
+      setOlderBeforeTimestamp(null);
+      return;
+    }
     let cancelled = false;
     const controller = new AbortController();
     pollAbortRef.current = controller;
@@ -244,7 +253,7 @@ export function useSmsImportFlow(E: Engine) {
       cancelled = true;
       controller.abort();
     };
-  }, [E.profileLoaded, E.cloud]);
+  }, [isSignedIn, E.cloud]);
 
   const runAndroidScan = async (beforeTimestamp?: number) => {
     pollAbortRef.current?.abort();
