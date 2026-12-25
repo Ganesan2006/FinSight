@@ -10,9 +10,10 @@ import { LinearGradient } from "expo-linear-gradient";
 import { CalendarClock, Check, CreditCard, Pencil, Repeat, Trash2 } from "lucide-react-native";
 import { ScreenProps } from "../types";
 import {
-  AmountField, Badge, Chips, DateField, EmptyState, Field, Glass, Header, PrimaryButton, Row, Section,
+  AmountField, Badge, Chips, DateField, EmptyState, Field, GhostButton, Glass, Header, PrimaryButton, Row, Section,
 } from "../../components/glass/primitives";
 import { Bill } from "../../lib/engine";
+import { formatAccountLabel } from "../../lib/format";
 import { TYPOGRAPHY } from "../../theme/glass";
 
 const FREQUENCIES = ["Weekly", "Monthly", "Quarterly", "Yearly"];
@@ -51,7 +52,7 @@ export function BillTab({ E, ctx }: ScreenProps) {
   const sorted = [...E.bills].sort((a, b) => a.date.localeCompare(b.date));
   return (
     <>
-      <Header ctx={ctx} title="Bills, handled" sub="Stay ahead of recurring obligations." />
+      <Header ctx={ctx} title="Bills, handled" sub="Scheduled recurring bills & subscriptions" />
       <View style={ctx.s.bentoRow}>
         <View style={ctx.s.bentoCol}>
           <LinearGradient colors={ctx.T.billGrad} style={ctx.s.billHero}>
@@ -67,7 +68,6 @@ export function BillTab({ E, ctx }: ScreenProps) {
             </View>
             <CreditCard size={28} color={ctx.T.heroText} />
           </LinearGradient>
-          <Text style={ctx.s.help}>Bill ≠ Due. Bills repeat automatically on a schedule (rent, utilities, subscriptions). One-off lending belongs in Due.</Text>
         </View>
         <View style={ctx.s.bentoCol}>
           <Section ctx={ctx} title="Upcoming payments" right="Add bill" onPress={() => E.setSubpage("Add bill")} />
@@ -131,7 +131,7 @@ export function AddBillScreen({ E, ctx }: ScreenProps) {
   }, [E.categories]);
 
   const currencyOptions = [...new Set([...CURRENCIES, E.currency])];
-  const accountLabel = (a: (typeof E.accounts)[number]) => `${a.name} · ${a.currency} · ${a.id.slice(0, 6)}`;
+  const accountLabel = (a: (typeof E.accounts)[number]) => formatAccountLabel(a, E.accounts);
 
   const save = () => {
     const payload = {
@@ -178,7 +178,7 @@ export function AddBillScreen({ E, ctx }: ScreenProps) {
           </>
         )}
         <PrimaryButton ctx={ctx} label={editing ? "Save changes" : "Create bill"} disabled={!name.trim() || !(Number(amount) > 0)} onPress={save} />
-        {editing && <Pressable onPress={() => E.setSubpage("Bill detail")}><Text style={ctx.s.authLink}>Cancel</Text></Pressable>}
+        {editing && <GhostButton ctx={ctx} label="Cancel" onPress={() => E.setSubpage("Bill detail")} />}
       </Glass>
     </>
   );

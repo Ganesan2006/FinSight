@@ -8,7 +8,7 @@ import { Pressable, Text, View } from "react-native";
 import { ArrowLeftRight, CalendarClock, CheckCircle2, HandCoins, Pencil, Trash2, Users } from "lucide-react-native";
 import { ScreenProps } from "../types";
 import {
-  AmountField, Badge, Bar, Chips, DateField, EmptyState, Field, Glass, Header, PrimaryButton, Row, Section,
+  AmountField, Badge, Bar, Chips, DateField, EmptyState, Field, GhostButton, Glass, Header, PrimaryButton, Row, Section,
 } from "../../components/glass/primitives";
 import { Due, DuePayment } from "../../lib/engine";
 import { RADII, TYPOGRAPHY } from "../../theme/glass";
@@ -31,7 +31,7 @@ export function DueTab({ E, ctx }: ScreenProps) {
 
   return (
     <>
-      <Header ctx={ctx} title="Personal lending" sub="One-off money owed between people — separate from recurring bills." />
+      <Header ctx={ctx} title="Personal lending" sub="Money lent or borrowed between people" />
       <View style={ctx.s.stats}>
         <Glass ctx={ctx} style={[ctx.s.dues, { backgroundColor: ctx.T.primary, borderColor: ctx.T.primary }]} contentStyle={{ backgroundColor: "transparent" }}>
           <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>Others owe you</Text>
@@ -94,9 +94,6 @@ export function DueTab({ E, ctx }: ScreenProps) {
         </>
       )}
 
-      <Text style={ctx.s.help}>
-        Due ≠ Bill. This tab tracks one-off personal lending between people. Scheduled recurring obligations like rent or subscriptions live in the Bill tab.
-      </Text>
     </>
   );
 }
@@ -254,7 +251,7 @@ export function DueDetailScreen({ E, ctx }: ScreenProps) {
           <DateField ctx={ctx} label="Due date" value={editDate} onChangeText={setEditDate} />
           <Field ctx={ctx} label="Note" value={editNote} onChangeText={setEditNote} multiline />
           <PrimaryButton ctx={ctx} label="Save changes" onPress={() => { void saveEditDue(); }} disabled={!editPerson.trim() || !(Number(editAmount) > 0)} />
-          <Pressable onPress={() => setEditingDue(false)}><Text style={ctx.s.authLink}>Cancel</Text></Pressable>
+          <GhostButton ctx={ctx} label="Cancel" onPress={() => setEditingDue(false)} />
         </Glass>
       ) : (
         <Glass ctx={ctx} style={{ marginTop: 14 }}>
@@ -285,10 +282,18 @@ export function DueDetailScreen({ E, ctx }: ScreenProps) {
           ) : (
             <View style={{ marginTop: 14 }}>
               <AmountField ctx={ctx} symbol={liveDue.currency} value={amount} onChangeText={setAmount} />
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                <Pressable accessibilityRole="button" style={ctx.s.kindTile} onPress={() => setAmount(String(Math.round((remaining / 2) * 100) / 100))}>
+                  <Text style={ctx.s.meta}>50% ({ctx.money(remaining / 2, liveDue.currency)})</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" style={ctx.s.kindTile} onPress={() => setAmount(String(remaining))}>
+                  <Text style={ctx.s.meta}>Full ({ctx.money(remaining, liveDue.currency)})</Text>
+                </Pressable>
+              </View>
               <DateField ctx={ctx} label="Payment date" value={payDate} onChangeText={setPayDate} />
               <Field ctx={ctx} label="Payment note" value={note} onChangeText={setNote} placeholder={`Max ${ctx.money(remaining, liveDue.currency)}`} />
               <PrimaryButton ctx={ctx} label={`Log ${ctx.money(Math.min(Number(amount) || 0, remaining), liveDue.currency)} payment`} onPress={settle} disabled={!Number(amount)} />
-              <Pressable onPress={() => setPaying(false)}><Text style={ctx.s.authLink}>Cancel</Text></Pressable>
+              <GhostButton ctx={ctx} label="Cancel" onPress={() => setPaying(false)} />
             </View>
           )}
         </Glass>

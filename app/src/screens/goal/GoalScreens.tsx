@@ -6,7 +6,7 @@ import { Pressable, Text, View } from "react-native";
 import { AlertCircle, CheckCircle2, Pencil, Sparkles, Target, Trash2, TrendingUp } from "lucide-react-native";
 import { ScreenProps } from "../types";
 import {
-  AmountField, Badge, Bar, Chips, DateField, EmptyState, Field, Glass, Header, PrimaryButton, Row, Section,
+  AmountField, Badge, Bar, Chips, DateField, EmptyState, Field, GhostButton, Glass, Header, PrimaryButton, Row, Section,
 } from "../../components/glass/primitives";
 import { Goal } from "../../lib/engine";
 import { analyzeGoals, Priority, ScenarioInput } from "../../lib/goalEngine";
@@ -62,24 +62,26 @@ export function GoalTab({ E, ctx }: ScreenProps) {
                 const plan = analysis.plans.find((item) => item.id === goal.id);
                 if (!plan) return null;
                 return (
-                  <Pressable key={goal.id} style={ctx.s.goal} onPress={() => { E.setSelected(goal); E.setSubpage("Goal detail"); }}>
+                  <View key={goal.id} style={ctx.s.goal}>
                     <View style={ctx.s.herotop}>
-                      <View style={{ flex: 1 }}>
+                      <Pressable accessibilityRole="button" style={{ flex: 1 }} onPress={() => { E.setSelected(goal); E.setSubpage("Goal detail"); }}>
                         <Text style={ctx.s.title}>{goal.name}</Text>
                         <Text style={ctx.s.meta}>{ctx.money(goal.saved, currency)} of {ctx.money(goal.target, currency)}</Text>
-                      </View>
+                      </Pressable>
                       <Pressable accessibilityRole="button" accessibilityLabel={`Change priority for ${goal.name}`} onPress={() => { E.cyclePriority(goal.id); }}>
                         <Badge ctx={ctx} label={goal.priority} tone={prioTone(goal.priority)} />
                       </Pressable>
                     </View>
-                    <Bar ctx={ctx} value={plan.progress} color={plan.funded ? ctx.T.primary : ctx.T.warning} />
-                    <View style={ctx.s.herotop}>
-                      <Text style={ctx.s.meta}>{Math.round(plan.progress)}% · {plan.months} months left</Text>
-                      <Text style={{ ...TYPOGRAPHY.labelSm, color: plan.funded ? ctx.T.link : ctx.T.error }}>
-                        {ctx.money(Math.round(plan.allocated), currency)}/mo {plan.funded ? "· On track" : "· Shortfall"}
-                      </Text>
-                    </View>
-                  </Pressable>
+                    <Pressable accessibilityRole="button" onPress={() => { E.setSelected(goal); E.setSubpage("Goal detail"); }} style={{ gap: 6 }}>
+                      <Bar ctx={ctx} value={plan.progress} color={plan.funded ? ctx.T.primary : ctx.T.warning} />
+                      <View style={ctx.s.herotop}>
+                        <Text style={ctx.s.meta}>{Math.round(plan.progress)}% · {plan.months} months left</Text>
+                        <Text style={{ ...TYPOGRAPHY.labelSm, color: plan.funded ? ctx.T.link : ctx.T.error }}>
+                          {ctx.money(Math.round(plan.allocated), currency)}/mo {plan.funded ? "· On track" : "· Shortfall"}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  </View>
                 );
               })}
               {!goals.length && <EmptyState ctx={ctx} text={`No ${currency} goals yet.`} />}
@@ -94,7 +96,6 @@ export function GoalTab({ E, ctx }: ScreenProps) {
           <PrimaryButton ctx={ctx} label="Add goal" onPress={() => E.setSubpage("Add goal")} />
         </Glass>
       )}
-      <Text style={ctx.s.help}>Allocations recalculate instantly when you change priorities in the planner.</Text>
     </>
   );
 }
@@ -198,7 +199,7 @@ export function GoalDetailScreen({ E, ctx }: ScreenProps) {
           <DateField ctx={ctx} label="Target date" value={editDate} onChangeText={setEditDate} />
           <Chips ctx={ctx} options={PRIORITIES} value={editPriority} onChange={(v) => setEditPriority(v as Priority)} />
           <PrimaryButton ctx={ctx} label="Save changes" onPress={() => { void saveEdit(); }} disabled={!editName.trim() || !(Number(editTarget) > 0)} />
-          <Pressable onPress={() => setEditing(false)}><Text style={ctx.s.authLink}>Cancel</Text></Pressable>
+          <GhostButton ctx={ctx} label="Cancel" onPress={() => setEditing(false)} />
         </Glass>
       ) : (
         <Glass ctx={ctx} style={{ marginTop: 14 }}>

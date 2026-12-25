@@ -6,13 +6,15 @@ import { Image, Pressable, Text, TextInput, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import {
   AlertTriangle, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, CheckCircle2, ChevronRight,
-  CreditCard, Landmark, Pencil, Plus, Search, ShieldCheck, Sparkles, Tags, Trash2, Wallet, Zap,
+  CreditCard, Landmark, Pencil, Plus, Search, SlidersHorizontal, Sparkles, Tags, Trash2, Wallet, Zap,
 } from "lucide-react-native";
 import { ScreenProps } from "../types";
 import {
-  AmountField, Badge, Bar, Chips, DateField, EmptyState, Field, Glass, Header, PrimaryButton, Row, Section,
+  Accordion, AmountField, Badge, Bar, Chips, DateField, EmptyState, Field, GhostButton, Glass, Header, PrimaryButton, Row, Section,
 } from "../../components/glass/primitives";
+import { AdaptiveDialog } from "../../components/web/WebDialog";
 import { Tx } from "../../lib/engine";
+import { formatAccountLabel } from "../../lib/format";
 import * as rest from "../../lib/restClient";
 import { buildFrequentThoughts } from "../../lib/thoughtCatcher";
 import { FONT_FAMILY, RADII, TYPOGRAPHY } from "../../theme/glass";
@@ -116,9 +118,9 @@ export function SpendTab({ E, ctx }: ScreenProps) {
 
   const onboardingCard = E.accounts.length === 0 && (
     <Glass ctx={ctx} tone="primaryContainer" style={{ marginBottom: 14 }}>
-      <Text style={[ctx.s.title, { color: ctx.T.onPrimaryContainer }]}>Finish setting up your workspace</Text>
-      <Text style={[ctx.s.meta, { color: ctx.T.onPrimaryContainer, marginTop: 4 }]}>
-        Add your first bank, cash, or card account with its opening balance so you can start logging income, expenses, and transfers.
+      <Text style={[ctx.s.title, { color: ctx.T.onPrimaryContainer }]}>Set up your first account</Text>
+      <Text style={[ctx.s.meta, { color: ctx.T.onPrimaryContainer, marginTop: 4, lineHeight: 19 }]}>
+        Add a bank, card, or cash account with its starting balance to begin tracking spending and cashflow.
       </Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
         <Pressable
@@ -126,14 +128,14 @@ export function SpendTab({ E, ctx }: ScreenProps) {
           onPress={() => E.setSubpage("Accounts")}
           style={[ctx.s.save, { marginTop: 0, flex: 1, minWidth: 140 }]}
         >
-          <Text style={ctx.s.saveText}>Create first account</Text>
+          <Text style={ctx.s.saveText}>Add first account</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          onPress={() => E.setSubpage("Settings")}
+          onPress={() => E.setSubpage("Export data")}
           style={[ctx.s.ghostBtn, { marginTop: 0 }]}
         >
-          <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onSurface }}>Set monthly income</Text>
+          <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onSurface }}>Import CSV</Text>
         </Pressable>
       </View>
     </Glass>
@@ -143,7 +145,9 @@ export function SpendTab({ E, ctx }: ScreenProps) {
     <LinearGradient colors={ctx.T.heroGrad} style={ctx.s.hero}>
       <View style={ctx.s.herotop}>
         <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>Available balance · {E.currency}</Text>
-        <View style={ctx.s.secure}><ShieldCheck size={13} color={ctx.T.primaryContainer} /><Text style={ctx.s.secureText}>PRIVATE</Text></View>
+        <Pressable accessibilityRole="button" onPress={() => E.setSubpage("Accounts")} hitSlop={8}>
+          <Text style={[TYPOGRAPHY.labelSm, { color: ctx.T.heroText }]}>Accounts ({E.accounts.length}) →</Text>
+        </Pressable>
       </View>
       {Object.entries(E.balanceByCurrency).length ? (
         <>
@@ -157,12 +161,6 @@ export function SpendTab({ E, ctx }: ScreenProps) {
       ) : (
         <Text adjustsFontSizeToFit numberOfLines={1} style={ctx.s.big}>{ctx.money(0, E.currency)}</Text>
       )}
-      <View style={[ctx.s.herotop, { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.22)" }]}>
-        <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>Across {E.accounts.length} account{E.accounts.length === 1 ? "" : "s"}</Text>
-        <Pressable accessibilityRole="button" onPress={() => E.setSubpage("Accounts")}>
-          <Text style={[TYPOGRAPHY.labelLg, { color: ctx.T.heroText }]}>Manage</Text>
-        </Pressable>
-      </View>
       {E.convertedBalanceTotal !== null && Object.keys(E.balanceByCurrency).length > 1 && (
         <Text style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 6 }]}>Combined estimate: {ctx.money(E.convertedBalanceTotal, E.currency)} using saved rates</Text>
       )}
@@ -175,23 +173,37 @@ export function SpendTab({ E, ctx }: ScreenProps) {
   const spentCard = (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Monthly spending total ${ctx.money(E.spent, E.currency)}. Tap to view currencies and accounts.`}
+      accessibilityLabel={`Monthly spending total ${ctx.money(E.spent, E.currency)}. Tap to view breakdown by account.`}
       onPress={toggleAccountBreakdown}
     >
       <Glass ctx={ctx} style={{ marginBottom: 12 }}>
         <View style={[ctx.s.herotop, { alignItems: "center" }]}>
-          <Text style={[TYPOGRAPHY.labelSm, { color: ctx.T.onSurfaceVariant }]}>{`TOTAL SPENT · ${monthName.toUpperCase()} · ${E.currency}`}</Text>
+          <Text style={[TYPOGRAPHY.labelSm, { color: ctx.T.onSurfaceVariant }]}>{`SPENT IN ${monthName.toUpperCase()} · ${E.currency}`}</Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            <Text style={ctx.s.link}>{accountBreakdownOpen ? "Hide tree" : "Spending tree"}</Text>
+            <Text style={ctx.s.link}>{accountBreakdownOpen ? "Hide breakdown" : "By account"}</Text>
             <ChevronRight size={15} color={ctx.T.link} style={{ transform: [{ rotate: accountBreakdownOpen ? "90deg" : "0deg" }] }} />
           </View>
         </View>
         <Text adjustsFontSizeToFit numberOfLines={1} style={[TYPOGRAPHY.headlineLg, { color: ctx.T.onSurface, fontFamily: FONT_FAMILY.mono, fontVariant: ["tabular-nums"], marginTop: 6 }]}>
           {ctx.money(E.spent, E.currency)}
         </Text>
+        {!ctx.layout.isDesktop && (
+          <View style={{ flexDirection: "row", gap: 16, marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: ctx.T.divider }}>
+            <View style={{ flex: 1 }}>
+              <Text style={ctx.s.meta}>Income</Text>
+              <Text style={[ctx.s.value, { color: ctx.T.link, marginTop: 2 }]}>{ctx.money(E.income, E.currency)}</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={ctx.s.meta}>Net flow</Text>
+              <Text style={[ctx.s.value, { color: netFlow >= 0 ? ctx.T.link : ctx.T.error, marginTop: 2 }]}>
+                {netFlow >= 0 ? "+" : "−"}{ctx.money(Math.abs(netFlow), E.currency)}{E.income > 0 ? ` (${savingsPct}%)` : ""}
+              </Text>
+            </View>
+          </View>
+        )}
         {E.convertedMonthSummary
-          ? <Text style={[ctx.s.meta, { marginTop: 4 }]}>Includes recorded currencies converted with saved effective rates</Text>
-          : E.monthCurrencyTotals.length > 1 && <Text style={[ctx.s.meta, { marginTop: 4 }]}>Other currencies stay separate until exchange rates are saved</Text>}
+          ? <Text style={[ctx.s.meta, { marginTop: 6 }]}>Converted using saved effective rates</Text>
+          : E.monthCurrencyTotals.length > 1 && <Text style={[ctx.s.meta, { marginTop: 6 }]}>Other currencies stay separate until exchange rates are saved</Text>}
       </Glass>
     </Pressable>
   );
@@ -256,10 +268,10 @@ export function SpendTab({ E, ctx }: ScreenProps) {
   return (
     <>
       {!ctx.layout.isDesktop && (
-        <Header ctx={ctx} title={first ? `Welcome, ${first}` : "Your finances"} sub={`Your money at a glance · ${monthName}`} />
+        <Header ctx={ctx} title={first ? `Hi, ${first}` : "Spending"} sub={`${monthName} overview`} />
       )}
       {onboardingCard}
-      {thoughtCard}
+      {E.accounts.length > 0 && thoughtCard}
 
       {ctx.layout.isDesktop ? (
         <>
@@ -282,25 +294,12 @@ export function SpendTab({ E, ctx }: ScreenProps) {
           {balanceHero}
           {spentCard}
           {spendingTreeCard}
-          <View style={ctx.s.stats}>
-            <Glass ctx={ctx} style={ctx.s.stat}>
-              <View style={ctx.s.statIcon}><ArrowDownLeft size={15} color={ctx.T.onPrimary} /></View>
-              <Text style={ctx.s.meta}>{`Monthly Income · ${E.currency}`}</Text>
-              <Text style={ctx.s.statValue}>{ctx.money(E.income, E.currency)}</Text>
-            </Glass>
-            <Glass ctx={ctx} style={ctx.s.stat}>
-              <View style={ctx.s.statIcon}><Wallet size={15} color={ctx.T.onPrimary} /></View>
-              <Text style={ctx.s.meta}>{`Monthly Net · ${E.currency}`}</Text>
-              <Text style={[ctx.s.statValue, { color: netFlow >= 0 ? ctx.T.link : ctx.T.error }]}>{ctx.money(netFlow, E.currency)}</Text>
-              {E.income > 0 && <Text style={[ctx.s.meta, { marginTop: 2 }]}>{savingsPct}% saved</Text>}
-            </Glass>
-          </View>
         </>
       )}
 
       <View style={ctx.s.bentoRow}>
         <View style={ctx.s.bentoCol}>
-          <Section ctx={ctx} title="Categories" right="This month" onPress={() => E.setSubpage("Categories")} />
+          <Section ctx={ctx} title="Top categories" right="Manage" onPress={() => E.setSubpage("Categories")} />
           <Glass ctx={ctx} style={ctx.s.card}>
             {E.catTotals.length ? E.catTotals.slice(0, 5).map(([n, v], i) => (
               <View key={n} style={ctx.s.cat}>
@@ -315,23 +314,11 @@ export function SpendTab({ E, ctx }: ScreenProps) {
         </View>
 
         <View style={ctx.s.bentoCol}>
-          <Section ctx={ctx} title="Recent transactions" right="See all" onPress={() => E.setSubpage("Transactions")} />
+          <Section ctx={ctx} title="Recent activity" right="See all" onPress={() => E.setSubpage("Transactions")} />
           <Glass ctx={ctx} style={ctx.s.card}>
-            {E.tx.slice(0, 5).map((t) => <TxRow key={t.id} ctx={ctx} E={E} t={t} />)}
-            {!E.tx.length && <EmptyState ctx={ctx} text="Use Quick Add to record your first transaction." />}
+            {E.tx.slice(0, 6).map((t) => <TxRow key={t.id} ctx={ctx} E={E} t={t} />)}
+            {!E.tx.length && <EmptyState ctx={ctx} text={E.accounts.length ? "Tap Quick Add to log your first transaction." : "Add an account above to start recording."} />}
           </Glass>
-
-          <Section ctx={ctx} title="Accounts" right="Manage" onPress={() => E.setSubpage("Accounts")} />
-          <View style={ctx.s.stats}>
-            {E.accounts.slice(0, 4).map((a) => (
-              <Pressable key={a.id} style={{ flexGrow: 1, flexBasis: "46%", minWidth: 140 }} onPress={() => E.setSubpage("Accounts")}>
-                <Glass ctx={ctx} style={{ padding: 14 }}>
-                  <Text style={ctx.s.meta} numberOfLines={1}>{a.name}{a.accountMask ? ` · ••${a.accountMask}` : ""}</Text>
-                  <Text style={[ctx.s.value, { marginTop: 4, color: a.balance < 0 ? ctx.T.error : ctx.T.onSurface }]}>{ctx.money(a.balance, a.currency)}</Text>
-                </Glass>
-              </Pressable>
-            ))}
-          </View>
         </View>
       </View>
     </>
@@ -365,6 +352,7 @@ export function TransactionsScreen({ E, ctx }: ScreenProps) {
   const [datePreset, setDatePreset] = useState("All time");
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [serverRows, setServerRows] = useState<Tx[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -462,12 +450,26 @@ export function TransactionsScreen({ E, ctx }: ScreenProps) {
 
   const accountLabel = (id: string) => {
     const account = E.accounts.find((item) => item.id === id);
-    return account ? `${account.name} · ${account.currency} · ${account.id.slice(0, 6)}` : "All accounts";
+    return account ? formatAccountLabel(account, E.accounts) : "All accounts";
+  };
+  const activeFilterCount =
+    (categoryFilter !== "All" ? 1 : 0) +
+    (accountFilter !== "All" ? 1 : 0) +
+    (datePreset !== "All time" ? 1 : 0) +
+    (sourceFilter !== "All" ? 1 : 0);
+  const resetFilters = () => {
+    setFilter("All");
+    setCategoryFilter("All");
+    setAccountFilter("All");
+    setDatePreset("All time");
+    setCustomStart("");
+    setCustomEnd("");
+    setSourceFilter("All");
   };
 
   return (
     <>
-      <Header ctx={ctx} title="Transactions" sub={`${total} total · search and filter`} />
+      <Header ctx={ctx} title="Transactions" sub={`${total} total`} />
       <View style={[ctx.s.amountBox, { height: 48, borderRadius: RADII.full }]}>
         <Search size={16} color={ctx.T.onSurfaceVariant} />
         <TextInput
@@ -479,21 +481,47 @@ export function TransactionsScreen({ E, ctx }: ScreenProps) {
           style={{ flex: 1, color: ctx.T.onSurface, ...TYPOGRAPHY.bodyMd }}
         />
       </View>
-      <Chips ctx={ctx} options={["All", "Expense", "Income", "Transfer"]} value={filter} onChange={setFilter} />
-      <Text style={[ctx.s.meta, { marginTop: 6, marginBottom: 4 }]}>Category</Text>
-      <Chips ctx={ctx} options={["All categories", ...categoryOptions]} value={categoryFilter === "All" ? "All categories" : categoryFilter} onChange={(value) => setCategoryFilter(value === "All categories" ? "All" : value)} />
-      <Text style={[ctx.s.meta, { marginTop: 6, marginBottom: 4 }]}>Account</Text>
-      <Chips ctx={ctx} options={["All accounts", ...E.accounts.map((account) => accountLabel(account.id))]} value={accountFilter === "All" ? "All accounts" : accountLabel(accountFilter)} onChange={(value) => setAccountFilter(value === "All accounts" ? "All" : E.accounts.find((account) => accountLabel(account.id) === value)?.id || "All")} />
-      <Text style={[ctx.s.meta, { marginTop: 6, marginBottom: 4 }]}>Date range</Text>
-      <Chips ctx={ctx} options={["All time", "This month", "Last month", "Custom"]} value={datePreset} onChange={setDatePreset} />
-      {datePreset === "Custom" && (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          <View style={{ flex: 1, minWidth: 140 }}><DateField ctx={ctx} label="From" value={customStart} onChangeText={setCustomStart} /></View>
-          <View style={{ flex: 1, minWidth: 140 }}><DateField ctx={ctx} label="To" value={customEnd} onChangeText={setCustomEnd} /></View>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <View style={{ flex: 1, minWidth: 220 }}>
+          <Chips ctx={ctx} options={["All", "Expense", "Income", "Transfer"]} value={filter} onChange={setFilter} />
         </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: filtersOpen }}
+            onPress={() => setFiltersOpen((v) => !v)}
+            style={[ctx.s.kindTile, (filtersOpen || activeFilterCount > 0) && ctx.s.kindActive, { flexDirection: "row", gap: 6 }]}
+          >
+            <SlidersHorizontal size={14} color={filtersOpen || activeFilterCount > 0 ? ctx.T.onPrimary : ctx.T.onSurface} />
+            <Text style={{ ...TYPOGRAPHY.labelSm, color: filtersOpen || activeFilterCount > 0 ? ctx.T.onPrimary : ctx.T.onSurface }}>
+              {activeFilterCount > 0 ? `Filters (${activeFilterCount})` : "Filters"}
+            </Text>
+          </Pressable>
+          {(activeFilterCount > 0 || filter !== "All") && (
+            <Pressable accessibilityRole="button" onPress={resetFilters} hitSlop={8}>
+              <Text style={ctx.s.link}>Reset</Text>
+            </Pressable>
+          )}
+        </View>
+      </View>
+      {filtersOpen && (
+        <Glass ctx={ctx} tone="low" style={{ marginTop: 6, marginBottom: 8 }}>
+          <Text style={[ctx.s.meta, { marginBottom: 4, fontWeight: "600" }]}>Category</Text>
+          <Chips ctx={ctx} options={["All categories", ...categoryOptions]} value={categoryFilter === "All" ? "All categories" : categoryFilter} onChange={(value) => setCategoryFilter(value === "All categories" ? "All" : value)} />
+          <Text style={[ctx.s.meta, { marginTop: 6, marginBottom: 4, fontWeight: "600" }]}>Account</Text>
+          <Chips ctx={ctx} options={["All accounts", ...E.accounts.map((account) => accountLabel(account.id))]} value={accountFilter === "All" ? "All accounts" : accountLabel(accountFilter)} onChange={(value) => setAccountFilter(value === "All accounts" ? "All" : E.accounts.find((account) => accountLabel(account.id) === value)?.id || "All")} />
+          <Text style={[ctx.s.meta, { marginTop: 6, marginBottom: 4, fontWeight: "600" }]}>Date range</Text>
+          <Chips ctx={ctx} options={["All time", "This month", "Last month", "Custom"]} value={datePreset} onChange={setDatePreset} />
+          {datePreset === "Custom" && (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              <View style={{ flex: 1, minWidth: 140 }}><DateField ctx={ctx} label="From" value={customStart} onChangeText={setCustomStart} /></View>
+              <View style={{ flex: 1, minWidth: 140 }}><DateField ctx={ctx} label="To" value={customEnd} onChangeText={setCustomEnd} /></View>
+            </View>
+          )}
+          <Text style={[ctx.s.meta, { marginTop: 6, marginBottom: 4, fontWeight: "600" }]}>Source</Text>
+          <Chips ctx={ctx} options={["All", "Manual", "CSV", "Reviewed SMS", "Bill payment"]} value={sourceFilter} onChange={setSourceFilter} />
+        </Glass>
       )}
-      <Text style={[ctx.s.meta, { marginTop: 6, marginBottom: 4 }]}>Source</Text>
-      <Chips ctx={ctx} options={["All", "Manual", "CSV", "Reviewed SMS", "Bill payment"]} value={sourceFilter} onChange={setSourceFilter} />
       {E.offline && <Text style={ctx.s.help}>Showing locally cached history. Reconnect to load older filtered pages.</Text>}
       {!!serverError && <Text accessibilityRole="alert" style={[ctx.s.help, { color: ctx.T.error }]}>{serverError}</Text>}
       {groups.map(([day, items]) => (
@@ -548,7 +576,7 @@ export function TransactionDetailScreen({ E, ctx }: ScreenProps) {
   const destination = E.accounts.find((a) => a.id === t.toAccountId);
   const editSource = E.accounts.find((a) => a.id === accountId);
   const editDest = E.accounts.find((a) => a.id === toAccountId);
-  const accountLabel = (a: (typeof E.accounts)[number]) => `${a.name} · ${a.currency} · ${a.id.slice(0, 6)}`;
+  const accountLabel = (a: (typeof E.accounts)[number]) => formatAccountLabel(a, E.accounts);
   const catOptions = kind === "income"
     ? [...new Set([...E.categories.filter((c) => c.type === "income").map((c) => c.name), ...DEFAULT_INCOME_CATS])]
     : [...new Set([...E.categories.filter((c) => c.type === "expense").map((c) => c.name), ...DEFAULT_EXPENSE_CATS])];
@@ -614,7 +642,7 @@ export function TransactionDetailScreen({ E, ctx }: ScreenProps) {
               exchangeRate: isCrossCurrencyTransfer ? Number(receivedAmount) / Number(amount) : undefined,
             })}
           />
-          <Pressable onPress={() => setEditing(false)}><Text style={ctx.s.authLink}>Cancel</Text></Pressable>
+          <GhostButton ctx={ctx} label="Cancel" onPress={() => setEditing(false)} />
         </Glass>
       </>
     );
@@ -684,7 +712,7 @@ export function AddTransactionScreen({ E, ctx }: ScreenProps) {
     if (toAccountId === accountId || !E.accounts.some((account) => account.id === toAccountId)) setToAccountId(E.accounts.find((account) => account.id !== accountId)?.id || "");
   }, [E.accounts, accountId, toAccountId]);
 
-  const accountLabel = (account: (typeof E.accounts)[number]) => `${account.name} · ${account.currency} · ${account.id.slice(0, 6)}`;
+  const accountLabel = (account: (typeof E.accounts)[number]) => formatAccountLabel(account, E.accounts);
   const submit = () => E.quickAdd({
     kind: kind as any,
     name,
@@ -745,6 +773,7 @@ export function AddTransactionScreen({ E, ctx }: ScreenProps) {
 export function AccountsScreen({ E, ctx }: ScreenProps) {
   const [sourceKind, setSourceKind] = useState<"brokers" | "cards">("brokers");
   const [catalogue, setCatalogue] = useState<rest.SourceCatalogue>(FALLBACK_CATALOGUE);
+  const [formOpen, setFormOpen] = useState(false);
   const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
   const [accountBusy, setAccountBusy] = useState(false);
   const [reconcilingAccountId, setReconcilingAccountId] = useState<string | null>(null);
@@ -774,12 +803,19 @@ export function AccountsScreen({ E, ctx }: ScreenProps) {
   }, [editingAccountId, E.tx, E.bills]);
 
   const clearAccountForm = () => {
+    setFormOpen(false);
     setEditingAccountId(null); setAccountName(""); setInstitutionName(""); setAccountMask("");
     setAccountType("bank"); setOpeningBalance("0"); setAccountCurrency(E.currency || "INR");
+  };
+  const startAddingAccount = () => {
+    setEditingAccountId(null); setAccountName(""); setInstitutionName(""); setAccountMask("");
+    setAccountType("bank"); setOpeningBalance("0"); setAccountCurrency(E.currency || "INR");
+    setFormOpen(true);
   };
   const startEditingAccount = (account: (typeof E.accounts)[number]) => {
     setEditingAccountId(account.id); setAccountName(account.name); setInstitutionName(account.institutionName || "");
     setAccountMask(account.accountMask || ""); setAccountType(account.type); setOpeningBalance(String(account.balance)); setAccountCurrency(account.currency);
+    setFormOpen(true);
   };
   const saveAccount = async () => {
     const balance = Number(openingBalance);
@@ -815,12 +851,26 @@ export function AccountsScreen({ E, ctx }: ScreenProps) {
     );
   };
 
+  const hasActiveProviders = useMemo(() => {
+    return E.connectedSources.length > 0
+      || (catalogue.brokers || []).some((b) => b.active)
+      || (catalogue.cards || []).some((c) => c.active);
+  }, [E.connectedSources, catalogue]);
+
   return (
     <>
-      <Header ctx={ctx} title="Accounts" sub="Manage manual balances, reconciliations, and external connections." />
+      <View style={[ctx.s.herotop, { marginBottom: 14 }]}>
+        <View style={{ flex: 1 }}>
+          <Text accessibilityRole="header" style={ctx.s.h1}>Accounts</Text>
+          <Text style={ctx.s.sub}>Balances and statement reconciliations</Text>
+        </View>
+        <Pressable accessibilityRole="button" onPress={startAddingAccount} style={[ctx.s.pay, { paddingHorizontal: 14 }]}>
+          <Plus size={14} color={ctx.T.onPrimary} />
+          <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onPrimary }}>Add account</Text>
+        </Pressable>
+      </View>
+
       <Glass ctx={ctx} style={ctx.s.card}>
-        <Text style={[ctx.s.title, { paddingTop: 10 }]}>Manual accounts</Text>
-        <Text style={[ctx.s.meta, { marginTop: 4, marginBottom: 10 }]}>Bank, credit card, and cash accounts are managed manually.</Text>
         {E.accounts.map((account) => {
           const actions = (
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: ctx.layout.isWide ? "flex-end" : "flex-start", gap: 6 }}>
@@ -845,7 +895,7 @@ export function AccountsScreen({ E, ctx }: ScreenProps) {
             return (
               <Row
                 key={account.id} ctx={ctx} title={account.name}
-                sub={`${cap(account.type)} · ${account.institutionName || "manual account"} · ${account.currency}${account.accountMask ? ` · ••${account.accountMask}` : ""}`}
+                sub={`${cap(account.type)}${account.institutionName ? ` · ${account.institutionName}` : ""} · ${account.currency}${account.accountMask ? ` · ••${account.accountMask}` : ""}`}
                 amount={ctx.money(account.balance, account.currency)} icon={Wallet}
                 right={actions}
               />
@@ -855,7 +905,7 @@ export function AccountsScreen({ E, ctx }: ScreenProps) {
             <View key={account.id} style={{ borderBottomWidth: 1, borderBottomColor: ctx.T.divider, paddingBottom: 10 }}>
               <Row
                 ctx={ctx} title={account.name}
-                sub={`${cap(account.type)} · ${account.institutionName || "manual account"} · ${account.currency}${account.accountMask ? ` · ••${account.accountMask}` : ""}`}
+                sub={`${cap(account.type)}${account.institutionName ? ` · ${account.institutionName}` : ""} · ${account.currency}${account.accountMask ? ` · ••${account.accountMask}` : ""}`}
                 amount={ctx.money(account.balance, account.currency)} icon={Wallet}
               />
               <View style={{ paddingLeft: 52, marginTop: 4 }}>{actions}</View>
@@ -869,9 +919,9 @@ export function AccountsScreen({ E, ctx }: ScreenProps) {
           const allHistory = E.reconciliations.filter((item) => item.account_id === account.id).sort((a, b) => b.reconciled_at.localeCompare(a.reconciled_at));
           const history = showAllAudit ? allHistory : allHistory.slice(0, 3);
           return (
-            <View style={{ marginTop: 10, padding: 14, borderRadius: RADII.md, backgroundColor: ctx.T.surfaceContainerLow, borderWidth: 1, borderColor: ctx.T.outlineVariant }}>
+            <View style={{ marginTop: 10, marginBottom: 10, padding: 14, borderRadius: RADII.md, backgroundColor: ctx.T.surfaceContainerLow, borderWidth: 1, borderColor: ctx.T.outlineVariant }}>
               <Text style={ctx.s.title}>Reconcile {account.name}</Text>
-              <Text style={[ctx.s.meta, { marginTop: 4, marginBottom: 8 }]}>Enter the actual balance from your statement. An audit entry is saved without creating a fake spending transaction.</Text>
+              <Text style={[ctx.s.meta, { marginTop: 4, marginBottom: 8 }]}>Adjust to match your bank statement without logging a fake expense.</Text>
               <AmountField ctx={ctx} symbol={account.currency} value={actualBalance} onChangeText={setActualBalance} />
               <Field ctx={ctx} label="Note (optional)" value={reconciliationNote} onChangeText={setReconciliationNote} placeholder="Statement date or interest" />
               <PrimaryButton
@@ -907,46 +957,58 @@ export function AccountsScreen({ E, ctx }: ScreenProps) {
           );
         })()}
 
-        {!E.accounts.length && <EmptyState ctx={ctx} text="No accounts yet. Add one below." />}
+        {!E.accounts.length && (
+          <View style={{ paddingVertical: 16 }}>
+            <EmptyState ctx={ctx} text="No accounts yet." />
+            <PrimaryButton ctx={ctx} label="Add your first account" onPress={startAddingAccount} />
+          </View>
+        )}
+      </Glass>
 
-        <View style={{ paddingTop: 14, paddingBottom: 8 }}>
-          <Text style={[ctx.s.title, { marginBottom: 8 }]}>{editingAccountId ? "Edit account" : "Add manual account"}</Text>
-          <Field ctx={ctx} label="Account name" value={accountName} onChangeText={setAccountName} placeholder="e.g. HDFC Savings" />
-          <Field ctx={ctx} label="Bank / card issuer (optional)" value={institutionName} onChangeText={setInstitutionName} placeholder="e.g. HDFC Bank" />
-          <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Type {editingAccountHasLinks ? "(locked while linked to transactions/bills)" : ""}</Text>
-          {editingAccountHasLinks ? (
+      <AdaptiveDialog
+        visible={formOpen}
+        onClose={clearAccountForm}
+        title={editingAccountId ? "Edit account" : "Add account"}
+        subtitle={editingAccountId ? "Update account details or balance" : "Track a bank, card, or cash wallet"}
+        ctx={ctx}
+      >
+        <Field ctx={ctx} label="Account name" value={accountName} onChangeText={setAccountName} placeholder="e.g. HDFC Savings" />
+        <Field ctx={ctx} label="Institution (optional)" value={institutionName} onChangeText={setInstitutionName} placeholder="e.g. HDFC Bank" />
+        <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Type {editingAccountHasLinks ? "(locked while linked)" : ""}</Text>
+        {editingAccountHasLinks ? (
+          <View style={{ alignSelf: "flex-start", marginBottom: 10 }}>
             <Badge ctx={ctx} label={cap(accountType)} tone="neutral" />
-          ) : (
-            <Chips ctx={ctx} options={["bank", "cash", "credit"]} value={accountType} onChange={setAccountType} />
-          )}
-          <Field ctx={ctx} label="Last four digits only (optional)" value={accountMask} onChangeText={(value) => setAccountMask(value.replace(/\D/g, "").slice(-4))} keyboardType="number-pad" placeholder="4821" />
-          <Field ctx={ctx} label={editingAccountId ? "Current balance" : "Opening balance"} value={openingBalance} onChangeText={setOpeningBalance} keyboardType="decimal-pad" />
-          {!editingAccountHasLinks ? (
-            <Field ctx={ctx} label="Currency (3-letter ISO code)" value={accountCurrency} onChangeText={(value) => setAccountCurrency(value.toUpperCase().slice(0, 3))} placeholder="INR" />
-          ) : (
-            <Text style={[ctx.s.meta, { marginBottom: 8 }]}>Currency: {accountCurrency} (locked while transactions or bills are linked)</Text>
-          )}
-          <PrimaryButton ctx={ctx} label={accountBusy ? "Saving…" : editingAccountId ? "Save account changes" : "Add manual account"} onPress={() => { void saveAccount(); }} disabled={accountBusy || !accountName.trim() || !Number.isFinite(Number(openingBalance)) || !/^[A-Z]{3}$/.test(accountCurrency) || (!!accountMask && accountMask.length !== 4)} />
-          {!!editingAccountId && <Pressable accessibilityRole="button" onPress={clearAccountForm} style={{ alignSelf: "center", paddingVertical: 10 }}><Text style={ctx.s.link}>Cancel editing</Text></Pressable>}
-        </View>
-      </Glass>
+          </View>
+        ) : (
+          <Chips ctx={ctx} options={["bank", "cash", "credit"]} value={accountType} onChange={setAccountType} />
+        )}
+        <Field ctx={ctx} label="Last four digits (optional)" value={accountMask} onChangeText={(value) => setAccountMask(value.replace(/\D/g, "").slice(-4))} keyboardType="number-pad" placeholder="4821" />
+        <Field ctx={ctx} label={editingAccountId ? "Current balance" : "Opening balance"} value={openingBalance} onChangeText={setOpeningBalance} keyboardType="decimal-pad" />
+        {!editingAccountHasLinks ? (
+          <Field ctx={ctx} label="Currency (3-letter ISO)" value={accountCurrency} onChangeText={(value) => setAccountCurrency(value.toUpperCase().slice(0, 3))} placeholder="INR" />
+        ) : (
+          <Text style={[ctx.s.meta, { marginBottom: 8 }]}>Currency: {accountCurrency} (locked while transactions or bills exist)</Text>
+        )}
+        <PrimaryButton ctx={ctx} label={accountBusy ? "Saving…" : editingAccountId ? "Save changes" : "Create account"} onPress={() => { void saveAccount(); }} disabled={accountBusy || !accountName.trim() || !Number.isFinite(Number(openingBalance)) || !/^[A-Z]{3}$/.test(accountCurrency) || (!!accountMask && accountMask.length !== 4)} />
+        <GhostButton ctx={ctx} label="Cancel" onPress={clearAccountForm} />
+      </AdaptiveDialog>
 
-      <Section ctx={ctx} title="Other connections" />
-      <Glass ctx={ctx} style={ctx.s.card}>
-        <Text style={[ctx.s.meta, { marginTop: 8, marginBottom: 8 }]}>Optional investment broker and card providers (separate from bank accounts).</Text>
-        <Chips ctx={ctx} options={["Brokers", "Cards"]} value={sourceKind === "brokers" ? "Brokers" : "Cards"} onChange={(label) => setSourceKind(label === "Brokers" ? "brokers" : "cards")} />
-        {(catalogue[sourceKind] || []).map((item) => {
-          const connected = E.connectedSources.find((s) => s.provider === item.provider);
-          return (
-            <ProviderOption
-              key={item.provider}
-              ctx={ctx}
-              item={{ ...item, kind: sourceKind === "brokers" ? "broker" : "card", connected }}
-              onPress={() => { E.setSelected({ ...item, kind: sourceKind === "brokers" ? "broker" : "card" }); E.setSubpage("Provider setup"); }}
-            />
-          );
-        })}
-      </Glass>
+      <View style={{ marginTop: 18 }}>
+        <Accordion ctx={ctx} title="External connections (Brokers & Cards)" defaultOpen={hasActiveProviders}>
+          <Chips ctx={ctx} options={["Brokers", "Cards"]} value={sourceKind === "brokers" ? "Brokers" : "Cards"} onChange={(label) => setSourceKind(label === "Brokers" ? "brokers" : "cards")} />
+          {(catalogue[sourceKind] || []).map((item) => {
+            const connected = E.connectedSources.find((s) => s.provider === item.provider);
+            return (
+              <ProviderOption
+                key={item.provider}
+                ctx={ctx}
+                item={{ ...item, kind: sourceKind === "brokers" ? "broker" : "card", connected }}
+                onPress={() => { E.setSelected({ ...item, kind: sourceKind === "brokers" ? "broker" : "card" }); E.setSubpage("Provider setup"); }}
+              />
+            );
+          })}
+        </Accordion>
+      </View>
     </>
   );
 }

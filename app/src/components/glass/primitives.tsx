@@ -60,8 +60,7 @@ export function Glass({
 export function Header({ ctx, title, sub }: { ctx: Ctx; title: string; sub?: string }) {
   return (
     <View style={ctx.s.header}>
-      <Text style={ctx.s.eyebrow}>FINSIGHT GLASS</Text>
-      <Text style={ctx.s.h1}>{title}</Text>
+      <Text accessibilityRole="header" style={ctx.s.h1}>{title}</Text>
       {!!sub && <Text style={ctx.s.sub}>{sub}</Text>}
     </View>
   );
@@ -193,6 +192,8 @@ export function Field({
   secure,
   multiline,
   maxLength,
+  autoComplete,
+  textContentType,
 }: {
   ctx: Ctx;
   label?: string;
@@ -203,6 +204,8 @@ export function Field({
   secure?: boolean;
   multiline?: boolean;
   maxLength?: number;
+  autoComplete?: any;
+  textContentType?: any;
 }) {
   return (
     <>
@@ -217,6 +220,8 @@ export function Field({
         secureTextEntry={secure}
         multiline={multiline}
         maxLength={maxLength}
+        autoComplete={autoComplete}
+        textContentType={textContentType}
         autoCapitalize="none"
         style={[ctx.s.input, multiline ? { height: 88, paddingTop: 12, textAlignVertical: "top" } : null]}
       />

@@ -10,13 +10,23 @@ import { LinearGradient } from "expo-linear-gradient";
 import { Coins, Landmark, Pencil, PlusCircle, Trash2, TrendingUp } from "lucide-react-native";
 import { ScreenProps } from "../types";
 import {
-  AmountField, Badge, Bar, Chips, DateField, EmptyState, Field, Glass, Header, PrimaryButton, Row, Section,
+  AmountField, Badge, Bar, Chips, DateField, EmptyState, Field, GhostButton, Glass, Header, PrimaryButton, Row, Section,
 } from "../../components/glass/primitives";
 import { Asset } from "../../lib/engine";
 import { TYPOGRAPHY } from "../../theme/glass";
 
 const ASSET_TYPES = ["Mutual fund", "Stocks", "Gold", "FD", "Crypto", "Real estate", "PPF"];
-const DB_TYPE_CHOICES = ["mutual_funds", "stocks", "gold", "fd", "crypto", "real_estate", "other"];
+const DB_TYPE_OPTIONS: Array<{ db: string; label: string }> = [
+  { db: "mutual_funds", label: "Mutual fund" },
+  { db: "stocks", label: "Stocks" },
+  { db: "gold", label: "Gold" },
+  { db: "fd", label: "FD" },
+  { db: "crypto", label: "Crypto" },
+  { db: "real_estate", label: "Real estate" },
+  { db: "other", label: "Other" },
+];
+const formatAssetType = (raw: string) =>
+  DB_TYPE_OPTIONS.find((item) => item.db === raw)?.label || raw.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "SGD"];
 
 export function InvestTab({ E, ctx }: ScreenProps) {
@@ -73,7 +83,7 @@ export function InvestTab({ E, ctx }: ScreenProps) {
               <Pressable key={type} style={ctx.s.row} onPress={() => E.setSubpage("Portfolio breakdown")}>
                 <View style={ctx.s.rowIcon}><Coins size={15} color={ctx.T.onPrimaryContainer} /></View>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={ctx.s.title}>{type}</Text>
+                  <Text style={ctx.s.title}>{formatAssetType(type)}</Text>
                   <Text style={ctx.s.meta}>{v.count} holding{v.count === 1 ? "" : "s"} · cost {ctx.money(v.invested)}</Text>
                 </View>
                 <View style={{ alignItems: "flex-end", flexShrink: 0 }}>
@@ -94,7 +104,7 @@ export function InvestTab({ E, ctx }: ScreenProps) {
               const g = a.value - a.invested;
               return (
                 <Row
-                  key={a.id} ctx={ctx} title={a.name} sub={`${a.type} · invested ${ctx.money(a.invested, a.currency)}`}
+                  key={a.id} ctx={ctx} title={a.name} sub={`${formatAssetType(a.type)} · invested ${ctx.money(a.invested, a.currency)}`}
                   amount={ctx.money(a.value, a.currency)}
                   color={g >= 0 ? ctx.T.link : ctx.T.error} icon={TrendingUp}
                   right={<Badge ctx={ctx} label={`${g >= 0 ? "+" : ""}${a.invested ? ((g / a.invested) * 100).toFixed(1) : "0"}%`} tone={g >= 0 ? "primary" : "error"} />}
@@ -104,7 +114,6 @@ export function InvestTab({ E, ctx }: ScreenProps) {
             })}
             {!E.assets.length && <EmptyState ctx={ctx} text="No assets tracked yet." />}
           </Glass>
-          <Text style={ctx.s.help}>Values are updated manually — no live broker feed is connected.</Text>
         </View>
       </View>
     </>
@@ -188,7 +197,7 @@ export function InvestmentDetailScreen({ E, ctx }: ScreenProps) {
 
   return (
     <>
-      <Header ctx={ctx} title={a.name} sub={`${a.type} · manual valuation`} />
+      <Header ctx={ctx} title={a.name} sub={`${formatAssetType(a.type)} · manual valuation`} />
       <Glass ctx={ctx} style={{ backgroundColor: ctx.T.primary, borderColor: ctx.T.primary }} contentStyle={{ backgroundColor: "transparent" }}>
         <View style={ctx.s.herotop}>
           <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>Current value</Text>
@@ -205,13 +214,13 @@ export function InvestmentDetailScreen({ E, ctx }: ScreenProps) {
           <Text style={[ctx.s.title, { marginBottom: 8 }]}>Edit holding</Text>
           <Field ctx={ctx} label="Asset name" value={editName} onChangeText={setEditName} />
           <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Type</Text>
-          <Chips ctx={ctx} options={DB_TYPE_CHOICES} value={editType} onChange={setEditType} />
+          <Chips ctx={ctx} options={DB_TYPE_OPTIONS.map((item) => item.label)} value={formatAssetType(editType)} onChange={(lbl) => setEditType(DB_TYPE_OPTIONS.find((item) => item.label === lbl)?.db || "other")} />
           {!txs.length && <Field ctx={ctx} label="Currency (ISO)" value={editCurrency} onChangeText={(v) => setEditCurrency(v.toUpperCase().slice(0, 3))} />}
           <Field ctx={ctx} label="Invested amount" value={editInvested} onChangeText={setEditInvested} keyboardType="decimal-pad" />
           <Field ctx={ctx} label="Current value" value={editValue} onChangeText={setEditValue} keyboardType="decimal-pad" />
           <DateField ctx={ctx} label="Purchase date" value={editDate} onChangeText={setEditDate} />
           <PrimaryButton ctx={ctx} label="Save holding changes" onPress={() => { void saveEdit(); }} disabled={!editName.trim()} />
-          <Pressable onPress={() => setEditing(false)}><Text style={ctx.s.authLink}>Cancel</Text></Pressable>
+          <GhostButton ctx={ctx} label="Cancel" onPress={() => setEditing(false)} />
         </Glass>
       ) : (
         <Glass ctx={ctx} style={{ marginTop: 14 }}>
@@ -314,7 +323,7 @@ export function PortfolioBreakdownScreen({ E, ctx }: ScreenProps) {
               </View>
               <Bar ctx={ctx} value={pct} color={i % 2 === 0 ? ctx.T.primary : ctx.T.onSurface} />
               <Text style={[ctx.s.meta, { marginTop: 5 }]}>
-                {a.type} · {ctx.money(a.value, a.currency)} · {a.value >= a.invested ? "+" : "−"}{ctx.money(Math.abs(a.value - a.invested), a.currency)}
+                {formatAssetType(a.type)} · {ctx.money(a.value, a.currency)} · {a.value >= a.invested ? "+" : "−"}{ctx.money(Math.abs(a.value - a.invested), a.currency)}
               </Text>
             </View>
           );

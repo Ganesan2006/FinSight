@@ -6,6 +6,7 @@ import * as rest from "../../lib/restClient";
 import type { SmsCandidate, SmsInboxMessage } from "../../lib/restClient";
 import { Chips, DateField, Field, PrimaryButton, type Ctx } from "../glass/primitives";
 import { WebSpinner } from "../web/WebSpinner";
+import { formatAccountLabel } from "../../lib/format";
 import {
   clearSmsPendingReview,
   consumeAndroidCompletedReviews,
@@ -30,8 +31,10 @@ const sameInstitution = (a?: string | null, b?: string | null) => {
   return left.includes(right) || right.includes(left);
 };
 
-export const smsAccountLabel = (account: { id: string; name: string; currency: string; accountMask?: string | null }) =>
-  `${account.name} · ${account.currency}${account.accountMask ? ` · ••${account.accountMask}` : ""} · ${account.id.slice(0, 6)}`;
+export const smsAccountLabel = (
+  account: { id: string; name: string; currency: string; accountMask?: string | null },
+  allAccounts: Array<{ id: string; name: string; currency: string; accountMask?: string | null }> = [],
+) => formatAccountLabel(account, allAccounts);
 
 export const smsAccountMatches = (
   candidate: SmsCandidate,
@@ -498,6 +501,7 @@ export function SmsReviewList({
   dismissCandidates?: (fingerprints: string[]) => Promise<void>;
   commitSms: (approved?: boolean) => Promise<void>;
 }) {
+  const [expandedDetails, setExpandedDetails] = useState<Record<string, boolean>>({});
   return (
     <>
       {smsBusy && (
@@ -507,18 +511,27 @@ export function SmsReviewList({
         </View>
       )}
       {!!smsScanSummary && <Text style={[ctx.s.meta, { marginTop: 10 }]}>{smsScanSummary}</Text>}
-      {smsCandidates.map((candidate, index) => (
+      {smsCandidates.map((candidate, index) => {
+        const showAdvanced = Boolean(expandedDetails[candidate.fingerprint] || candidate.commit_error || !candidate.account_id);
+        return (
         <View key={candidate.fingerprint} style={[ctx.s.cat, { borderTopWidth: 1, borderTopColor: ctx.T.divider, marginTop: 8, paddingTop: 10 }]}>
-          <Pressable
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: candidate.selected }}
-            style={{ paddingVertical: 6 }}
-            onPress={() => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, selected: !item.selected } : item)))}
-          >
-            <Text style={ctx.s.title}>{candidate.selected ? "☑" : "□"} {candidate.type.toUpperCase()} · {candidate.currency} {candidate.amount}</Text>
-          </Pressable>
-          <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Transaction type</Text>
-          <Chips ctx={ctx} options={["expense", "income"]} value={candidate.type} onChange={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, type: value as SmsCandidate["type"] } : item)))} />
+          <View style={[ctx.s.herotop, { marginBottom: 6 }]}>
+            <Pressable
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: candidate.selected }}
+              style={{ paddingVertical: 6, flex: 1 }}
+              onPress={() => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, selected: !item.selected } : item)))}
+            >
+              <Text style={ctx.s.title}>{candidate.selected ? "☑" : "□"} {candidate.type.toUpperCase()} · {candidate.currency} {candidate.amount}</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setExpandedDetails((prev) => ({ ...prev, [candidate.fingerprint]: !showAdvanced }))}
+              hitSlop={8}
+            >
+              <Text style={ctx.s.link}>{showAdvanced ? "Less" : "Edit details"}</Text>
+            </Pressable>
+          </View>
           <Field
             ctx={ctx}
             label={`Description (${candidate.description.length}/100)`}
@@ -526,79 +539,93 @@ export function SmsReviewList({
             maxLength={100}
             onChangeText={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, description: value.slice(0, 100) } : item)))}
           />
-          <Field
-            ctx={ctx}
-            label="Amount"
-            value={candidate.amountText ?? String(candidate.amount)}
-            keyboardType="decimal-pad"
-            onChangeText={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, amountText: value, amount: Number(value) } : item)))}
-          />
-          <DateField
-            ctx={ctx}
-            label="Transaction date"
-            value={candidate.date}
-            onChangeText={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, date: value } : item)))}
-          />
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            <View style={{ flex: 1, minWidth: 130 }}>
+              <Field
+                ctx={ctx}
+                label="Amount"
+                value={candidate.amountText ?? String(candidate.amount)}
+                keyboardType="decimal-pad"
+                onChangeText={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, amountText: value, amount: Number(value) } : item)))}
+              />
+            </View>
+            <View style={{ flex: 1, minWidth: 150 }}>
+              <DateField
+                ctx={ctx}
+                label="Date"
+                value={candidate.date}
+                onChangeText={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, date: value } : item)))}
+              />
+            </View>
+          </View>
           <Field ctx={ctx} label="Category" value={candidate.category} onChangeText={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, category: value } : item)))} />
-          <Field
-            ctx={ctx}
-            label="Currency"
-            value={candidate.currency}
-            onChangeText={(value) =>
-              setSmsCandidates((items) =>
-                items.map((item, i) => {
-                  if (i !== index) return item;
-                  const updated = { ...item, currency: value.toUpperCase().slice(0, 3) };
-                  return { ...updated, account_id: suggestedSmsAccountId(updated, E.accounts) };
-                }),
-              )
-            }
-          />
-          <Field
-            ctx={ctx}
-            label="Bank / card issuer"
-            value={candidate.institution_name || ""}
-            onChangeText={(value) =>
-              setSmsCandidates((items) =>
-                items.map((item, i) => {
-                  if (i !== index) return item;
-                  const updated = { ...item, institution_name: value.slice(0, 100) };
-                  return { ...updated, account_id: suggestedSmsAccountId(updated, E.accounts) };
-                }),
-              )
-            }
-          />
-          <Field
-            ctx={ctx}
-            label="Account last four digits"
-            value={candidate.account_mask || ""}
-            onChangeText={(value) =>
-              setSmsCandidates((items) =>
-                items.map((item, i) => {
-                  if (i !== index) return item;
-                  const updated = { ...item, account_mask: value.replace(/\D/g, "").slice(-4) || undefined };
-                  return { ...updated, account_id: suggestedSmsAccountId(updated, E.accounts) };
-                }),
-              )
-            }
-            keyboardType="number-pad"
-            placeholder="4821"
-          />
-          <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Detected account type</Text>
-          <Chips
-            ctx={ctx}
-            options={["bank", "credit", "cash"]}
-            value={candidate.instrument_type || "bank"}
-            onChange={(value) =>
-              setSmsCandidates((items) =>
-                items.map((item, i) => {
-                  if (i !== index) return item;
-                  const updated = { ...item, instrument_type: value as SmsCandidate["instrument_type"] };
-                  return { ...updated, account_id: suggestedSmsAccountId(updated, E.accounts) };
-                }),
-              )
-            }
-          />
+
+          {showAdvanced && (
+            <>
+              <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Transaction type</Text>
+              <Chips ctx={ctx} options={["expense", "income"]} value={candidate.type} onChange={(value) => setSmsCandidates((items) => items.map((item, i) => (i === index ? { ...item, type: value as SmsCandidate["type"] } : item)))} />
+              <Field
+                ctx={ctx}
+                label="Currency"
+                value={candidate.currency}
+                onChangeText={(value) =>
+                  setSmsCandidates((items) =>
+                    items.map((item, i) => {
+                      if (i !== index) return item;
+                      const updated = { ...item, currency: value.toUpperCase().slice(0, 3) };
+                      return { ...updated, account_id: suggestedSmsAccountId(updated, E.accounts) };
+                    }),
+                  )
+                }
+              />
+              <Field
+                ctx={ctx}
+                label="Bank / card issuer"
+                value={candidate.institution_name || ""}
+                onChangeText={(value) =>
+                  setSmsCandidates((items) =>
+                    items.map((item, i) => {
+                      if (i !== index) return item;
+                      const updated = { ...item, institution_name: value.slice(0, 100) };
+                      return { ...updated, account_id: suggestedSmsAccountId(updated, E.accounts) };
+                    }),
+                  )
+                }
+              />
+              <Field
+                ctx={ctx}
+                label="Account last four digits"
+                value={candidate.account_mask || ""}
+                onChangeText={(value) =>
+                  setSmsCandidates((items) =>
+                    items.map((item, i) => {
+                      if (i !== index) return item;
+                      const updated = { ...item, account_mask: value.replace(/\D/g, "").slice(-4) || undefined };
+                      return { ...updated, account_id: suggestedSmsAccountId(updated, E.accounts) };
+                    }),
+                  )
+                }
+                keyboardType="number-pad"
+                placeholder="4821"
+              />
+              <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Detected account type</Text>
+              <Chips
+                ctx={ctx}
+                options={["bank", "credit", "cash"]}
+                value={candidate.instrument_type || "bank"}
+                onChange={(value) =>
+                  setSmsCandidates((items) =>
+                    items.map((item, i) => {
+                      if (i !== index) return item;
+                      const updated = { ...item, instrument_type: value as SmsCandidate["instrument_type"] };
+                      return { ...updated, account_id: suggestedSmsAccountId(updated, E.accounts) };
+                    }),
+                  )
+                }
+              />
+            </>
+          )}
+
           <Text style={[ctx.s.meta, { marginBottom: 4 }]}>Save to account</Text>
           {(() => {
             const suffix = lastFour(candidate.account_mask);
@@ -609,9 +636,10 @@ export function SmsReviewList({
             });
             const hasMatchingAccount = smsAccountMatches(candidate, E.accounts).length > 0;
             const createLabel = suffix && !hasMatchingAccount ? `Create ${candidate.instrument_type === "credit" ? "credit card" : candidate.instrument_type === "cash" ? "cash account" : "bank account"} · ${candidate.institution_name || "account"} · ••${suffix} · ${candidate.currency}` : null;
-            const options = [...choices.map(smsAccountLabel), ...(createLabel ? [createLabel] : [])];
+            const labelFor = (acc: (typeof E.accounts)[number]) => smsAccountLabel(acc, E.accounts);
+            const options = [...choices.map(labelFor), ...(createLabel ? [createLabel] : [])];
             const selectedAccount = E.accounts.find((account) => account.id === candidate.account_id);
-            const selectedLabel = candidate.account_id === SMS_CREATE_ACCOUNT ? createLabel || "" : selectedAccount ? smsAccountLabel(selectedAccount) : "";
+            const selectedLabel = candidate.account_id === SMS_CREATE_ACCOUNT ? createLabel || "" : selectedAccount ? labelFor(selectedAccount) : "";
             return (
               <>
                 <Chips
@@ -619,7 +647,7 @@ export function SmsReviewList({
                   options={options}
                   value={selectedLabel}
                   onChange={(label) => {
-                    const account = choices.find((item) => smsAccountLabel(item) === label);
+                    const account = choices.find((item) => labelFor(item) === label);
                     setSmsCandidates((items) =>
                       items.map((item, i) => (i === index ? { ...item, account_id: account?.id || (label === createLabel ? SMS_CREATE_ACCOUNT : "") } : item)),
                     );
@@ -641,7 +669,8 @@ export function SmsReviewList({
           )}
           {!!candidate.commit_error && <Text accessibilityRole="alert" style={[ctx.s.help, { color: ctx.T.error }]}>{candidate.commit_error}</Text>}
         </View>
-      ))}
+        );
+      })}
       {!!smsCandidates.length && (
         <View style={{ marginTop: 10 }}>
           <PrimaryButton

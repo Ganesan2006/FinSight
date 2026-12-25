@@ -10,16 +10,16 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import {
-  ArrowLeftRight, BarChart3, Bell, ChevronLeft, CircleHelp, Contrast, CreditCard, FileText, Gauge,
-  Globe, HandCoins, Landmark, Lock, Mail, Plus, Receipt, Search, Settings, ShieldCheck, Sparkles,
+  ArrowLeftRight, BarChart3, Bell, ChevronLeft, CircleHelp, CreditCard, Eye, EyeOff, FileText, Gauge,
+  Globe, HandCoins, Landmark, Lock, Mail, Moon, Plus, Receipt, Search, Settings, Sparkles, Sun,
   Tags, Target, TrendingUp, Wallet, X, Zap,
 } from "lucide-react-native";
-import { Badge, Chips, Ctx, DateField, Glass } from "./src/components/glass/primitives";
+import { Badge, Chips, Ctx, DateField, Field, GhostButton, Glass } from "./src/components/glass/primitives";
 import { AdaptiveDialog, ConfirmDialog } from "./src/components/web/WebDialog";
 import { WebSpinner } from "./src/components/web/WebSpinner";
 import { StartupSmsPrompt } from "./src/components/sms/StartupSmsPrompt";
 import { FONT_FAMILY, getLayoutInfo, makeGlassStyles, PALETTE, PURE_WHITE, RADII, themes, TYPOGRAPHY } from "./src/theme/glass";
-import { formatCurrency, localIsoDate } from "./src/lib/format";
+import { formatAccountLabel, formatCurrency, localIsoDate } from "./src/lib/format";
 import { useAppEngine, Engine, Tab } from "./src/lib/engine";
 import { scheduleTask } from "./src/lib/webScheduling";
 import { buildFrequentThoughts, loadQuickAddDraft, parseUserThought, saveQuickAddDraft } from "./src/lib/thoughtCatcher";
@@ -83,35 +83,43 @@ const TABS = [
   { name: "Bill", icon: Receipt },
 ] as const;
 
-const MORE_ITEMS = [
-  { title: "Accounts", desc: "Balances, reconcile & connections", icon: Landmark, tab: "Spend" },
-  { title: "Transactions", desc: "Search and filter ledger history", icon: ArrowLeftRight, tab: "Spend" },
-  { title: "Categories", desc: "Expense & income tags and limits", icon: Tags, tab: "Spend" },
-  { title: "Spending pace", desc: "Monthly budgets & rollover", icon: Gauge, tab: "Spend" },
-  { title: "Reports", desc: "Cashflow & explainable insights", icon: BarChart3, tab: "Spend" },
-  { title: "Exchange rates", desc: "Manual conversion rates", icon: Globe, tab: "Spend" },
-  { title: "Portfolio breakdown", desc: "Allocation & multi-currency net worth", icon: TrendingUp, tab: "Invest" },
-  { title: "Goal conflict analysis", desc: "Shortfall & prioritization waterfall", icon: Sparkles, tab: "Goal" },
-  { title: "Goal scenario", desc: "What-if scenario simulator", icon: Target, tab: "Goal" },
-  { title: "Notifications", desc: "Smart alerts & reminders", icon: Bell, tab: "" },
-  { title: "Search", desc: "Find anything across workspace", icon: Search, tab: "" },
-  { title: "Export data", desc: "JSON backup & CSV import/export", icon: FileText, tab: "" },
-  { title: "Subscription", desc: "Plans, limits and billing", icon: CreditCard, tab: "" },
-  { title: "Settings", desc: "Profile, theme, SMS & privacy", icon: Settings, tab: "" },
-  { title: "Help & support", desc: "FAQ & live system diagnostics", icon: CircleHelp, tab: "" },
+const MORE_GROUPS: Array<{ heading: string; items: Array<{ key: string; title: string; desc: string; icon: any; tab: string }> }> = [
+  {
+    heading: "Tools",
+    items: [
+      { key: "Accounts", title: "Accounts", desc: "Balances & reconciliations", icon: Landmark, tab: "Spend" },
+      { key: "Transactions", title: "Transactions", desc: "Search and filter ledger history", icon: ArrowLeftRight, tab: "Spend" },
+      { key: "Categories", title: "Categories", desc: "Spending & income tags", icon: Tags, tab: "Spend" },
+      { key: "Spending pace", title: "Spending pace", desc: "Monthly budgets & rollover", icon: Gauge, tab: "Spend" },
+      { key: "Reports", title: "Reports", desc: "Cashflow & monthly insights", icon: BarChart3, tab: "Spend" },
+      { key: "Exchange rates", title: "Exchange rates", desc: "Manual conversion rates", icon: Globe, tab: "Spend" },
+      { key: "Portfolio breakdown", title: "Portfolio breakdown", desc: "Allocation & net worth", icon: TrendingUp, tab: "Invest" },
+      { key: "Goal conflict analysis", title: "Goal planner", desc: "Priorities & what-if scenarios", icon: Sparkles, tab: "Goal" },
+    ],
+  },
+  {
+    heading: "Workspace",
+    items: [
+      { key: "Export data", title: "Import & export", desc: "JSON backup & CSV ledger", icon: FileText, tab: "" },
+      { key: "Subscription", title: "Subscription", desc: "Plans and limits", icon: CreditCard, tab: "" },
+      { key: "Settings", title: "Settings", desc: "Profile, SMS import & privacy", icon: Settings, tab: "" },
+      { key: "Help & support", title: "Help & support", desc: "FAQ & system diagnostics", icon: CircleHelp, tab: "" },
+    ],
+  },
 ];
 
-const DESKTOP_SUPPORT_LINKS = [
-  { title: "Transactions", icon: ArrowLeftRight, tab: "Spend" },
-  { title: "Accounts", icon: Landmark, tab: "Spend" },
-  { title: "Categories", icon: Tags, tab: "Spend" },
-  { title: "Spending pace", icon: Gauge, tab: "Spend" },
-  { title: "Reports", icon: BarChart3, tab: "Spend" },
-  { title: "Exchange rates", icon: Globe, tab: "Spend" },
-  { title: "Export data", icon: FileText, tab: "" },
-  { title: "Subscription", icon: CreditCard, tab: "" },
-  { title: "Settings", icon: Settings, tab: "" },
-  { title: "Help & support", icon: CircleHelp, tab: "" },
+const DESKTOP_TOOLS_LINKS = [
+  { key: "Transactions", title: "Transactions", icon: ArrowLeftRight, tab: "Spend" },
+  { key: "Accounts", title: "Accounts", icon: Landmark, tab: "Spend" },
+  { key: "Categories", title: "Categories", icon: Tags, tab: "Spend" },
+  { key: "Spending pace", title: "Spending pace", icon: Gauge, tab: "Spend" },
+  { key: "Reports", title: "Reports", icon: BarChart3, tab: "Spend" },
+];
+
+const DESKTOP_WORKSPACE_LINKS = [
+  { key: "Export data", title: "Import & export", icon: FileText, tab: "" },
+  { key: "Exchange rates", title: "Exchange rates", icon: Globe, tab: "Spend" },
+  { key: "Settings", title: "Settings", icon: Settings, tab: "" },
 ];
 
 function AmbientOrbs({ ctx }: { ctx: Ctx }) {
@@ -296,20 +304,22 @@ function AppRoot() {
     }
   };
 
-  const openMoreItem = (item: { title: string; tab?: string }) => {
+  const openMoreItem = (item: { key?: string; title: string; tab?: string }) => {
     if (item.tab) E.setTab(item.tab as Tab);
     E.setSelected(null);
-    E.setSubpage(item.title);
+    E.setSubpage(item.key || item.title);
     E.setMoreOpen(false);
   };
 
   const navItems = TABS.map((t) => {
     const active = E.tab === t.name && !sub;
+    const webProps = Platform.OS === "web" && active ? ({ "aria-current": "page" } as any) : {};
     return (
       <Pressable
         key={t.name}
         accessibilityRole="button"
         accessibilityState={{ selected: active }}
+        {...webProps}
         style={[
           ctx.s.navItem,
           active && { backgroundColor: ctx.T.primaryContainer },
@@ -323,6 +333,9 @@ function AppRoot() {
   });
 
   const webGlassNav: any = Platform.OS === "web" ? { backdropFilter: "blur(28px) saturate(160%)", WebkitBackdropFilter: "blur(28px) saturate(160%)" } : {};
+  const WebNavTag = (Platform.OS === "web" ? "nav" : View) as any;
+  const WebMainTag = (Platform.OS === "web" ? "main" : View) as any;
+  const WebHeaderTag = (Platform.OS === "web" ? "header" : View) as any;
 
   const notificationBell = (
     <Pressable
@@ -353,28 +366,48 @@ function AppRoot() {
     </Pressable>
   );
 
-  const themeToggleBtn = (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="Toggle light and dark theme"
-      style={ctx.s.topButton}
-      onPress={() => { void E.toggleTheme(); }}
-    >
-      <Contrast size={18} color={ctx.T.onSurface} />
-    </Pressable>
-  );
+  const renderSidebarLink = (item: { key: string; title: string; icon: any; tab: string }) => {
+    const active = sub === item.key;
+    const webProps = Platform.OS === "web" && active ? ({ "aria-current": "page" } as any) : {};
+    return (
+      <Pressable
+        key={item.key}
+        accessibilityRole="button"
+        accessibilityState={{ selected: active }}
+        {...webProps}
+        onPress={() => openMoreItem(item)}
+        style={{
+          paddingHorizontal: 12,
+          paddingVertical: 9,
+          borderRadius: RADII.default,
+          backgroundColor: active ? ctx.T.primaryContainer : "transparent",
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 10,
+        }}
+      >
+        <item.icon size={17} color={active ? ctx.T.onPrimaryContainer : ctx.T.onSurfaceVariant} />
+        <Text style={{ ...TYPOGRAPHY.labelSm, color: active ? ctx.T.onPrimaryContainer : ctx.T.onSurfaceVariant }}>
+          {item.title}
+        </Text>
+      </Pressable>
+    );
+  };
 
   return (
     <SafeAreaView style={ctx.s.safe} edges={["top", "left", "right"]}>
         <StatusBar barStyle={ctx.T.name === "dark" ? "light-content" : "dark-content"} backgroundColor="transparent" translucent />
         <View style={ctx.s.bg}>
           <AmbientOrbs ctx={ctx} />
+          {Platform.OS === "web" && ctx.layout.isDesktop && (
+            <a href="#main-content" className="fs-skip-link">Skip to content</a>
+          )}
 
           <View style={ctx.s.phoneShell}>
             {/* Desktop Left Glass Sidebar */}
             {ctx.layout.isDesktop && (
               <View style={[ctx.s.desktopSidebar, webGlassNav]}>
-                <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 20 }}>
+                <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 18 }}>
                   <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 6, paddingTop: 4 }}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                       <View style={ctx.s.mark}><Wallet size={17} color={PURE_WHITE} /></View>
@@ -383,14 +416,16 @@ function AppRoot() {
                     {E.syncing && !E.offline && <Badge ctx={ctx} label="Syncing" tone="primary" />}
                   </View>
 
-                  <View style={{ gap: 4 }}>
+                  <WebNavTag aria-label="Primary" style={{ gap: 4, display: "flex", flexDirection: "column" }}>
                     {TABS.map((t) => {
                       const active = E.tab === t.name && !sub;
+                      const webProps = Platform.OS === "web" && active ? ({ "aria-current": "page" } as any) : {};
                       return (
                         <Pressable
                           key={t.name}
                           accessibilityRole="button"
                           accessibilityState={{ selected: active }}
+                          {...webProps}
                           onPress={() => { E.setTab(t.name as Tab); E.setSubpage(""); }}
                           style={{
                             paddingHorizontal: 12,
@@ -409,34 +444,17 @@ function AppRoot() {
                         </Pressable>
                       );
                     })}
-                  </View>
+                  </WebNavTag>
 
-                  <View style={{ gap: 2, paddingTop: 10, borderTopWidth: 1, borderTopColor: ctx.T.divider }}>
-                    {DESKTOP_SUPPORT_LINKS.map((item) => {
-                      const active = sub === item.title;
-                      return (
-                        <Pressable
-                          key={item.title}
-                          accessibilityRole="button"
-                          onPress={() => openMoreItem(item)}
-                          style={{
-                            paddingHorizontal: 12,
-                            paddingVertical: 8,
-                            borderRadius: RADII.default,
-                            backgroundColor: active ? ctx.T.primaryContainer : "transparent",
-                            flexDirection: "row",
-                            alignItems: "center",
-                            gap: 10,
-                          }}
-                        >
-                          <item.icon size={17} color={active ? ctx.T.onPrimaryContainer : ctx.T.onSurfaceVariant} />
-                          <Text style={{ ...TYPOGRAPHY.labelSm, color: active ? ctx.T.onPrimaryContainer : ctx.T.onSurfaceVariant }}>
-                            {item.title}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
+                  <WebNavTag aria-label="Ledger and tools" style={{ gap: 2, paddingTop: 10, borderTopWidth: 1, borderTopColor: ctx.T.divider, display: "flex", flexDirection: "column" }}>
+                    <Text style={[ctx.s.meta, { fontSize: 11, fontWeight: "700", paddingHorizontal: 12, marginBottom: 4, letterSpacing: 0.6 }]}>TOOLS</Text>
+                    {DESKTOP_TOOLS_LINKS.map(renderSidebarLink)}
+                  </WebNavTag>
+
+                  <WebNavTag aria-label="Workspace" style={{ gap: 2, paddingTop: 10, borderTopWidth: 1, borderTopColor: ctx.T.divider, display: "flex", flexDirection: "column" }}>
+                    <Text style={[ctx.s.meta, { fontSize: 11, fontWeight: "700", paddingHorizontal: 12, marginBottom: 4, letterSpacing: 0.6 }]}>WORKSPACE</Text>
+                    {DESKTOP_WORKSPACE_LINKS.map(renderSidebarLink)}
+                  </WebNavTag>
                 </ScrollView>
 
                 <Pressable
@@ -455,8 +473,8 @@ function AppRoot() {
             <View style={ctx.layout.isDesktop ? ctx.s.desktopWorkspace : { flex: 1 }}>
               {/* Top Glass Chrome */}
               {ctx.layout.isDesktop ? (
-                <View style={[ctx.s.top, webGlassNav, { justifyContent: "space-between" }]}>
-                  <Text style={ctx.s.h1}>{sub || `${E.tab} overview`}</Text>
+                <WebHeaderTag style={[ctx.s.top, webGlassNav, { justifyContent: "space-between", display: "flex", flexDirection: "row", alignItems: "center" }]}>
+                  <Text style={ctx.s.h1}>{sub || E.tab}</Text>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                     <Pressable
                       accessibilityRole="button"
@@ -475,24 +493,23 @@ function AppRoot() {
                       }}
                     >
                       <Search size={16} color={ctx.T.onSurfaceVariant} />
-                      <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onSurfaceVariant }}>Search workspace · ⌘K</Text>
+                      <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onSurfaceVariant }}>Search · ⌘K</Text>
                     </Pressable>
-                    {themeToggleBtn}
                     {notificationBell}
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel="Open profile menu"
+                      accessibilityLabel="Open account menu"
                       style={ctx.s.avatar}
                       onPress={() => E.setMoreOpen(true)}
                     >
                       <Text style={{ color: PURE_WHITE, fontWeight: "700", fontSize: 13 }}>{initials}</Text>
                     </Pressable>
                   </View>
-                </View>
+                </WebHeaderTag>
               ) : (
-                <View style={[ctx.s.top, webGlassNav]}>
+                <WebHeaderTag style={[ctx.s.top, webGlassNav, { display: "flex", flexDirection: "row", alignItems: "center" }]}>
                   {sub ? (
-                    <Pressable accessibilityRole="button" style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }} onPress={E.goBack}>
+                    <Pressable accessibilityRole="button" style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minHeight: 40 }} onPress={E.goBack}>
                       <ChevronLeft size={20} color={ctx.T.link} />
                       <Text style={[TYPOGRAPHY.labelLg, { color: ctx.T.link }]} numberOfLines={1}>Back to {E.backLabel}</Text>
                     </Pressable>
@@ -504,7 +521,6 @@ function AppRoot() {
                       <View style={{ flex: 1, minWidth: 4 }} />
                     </>
                   )}
-                  {themeToggleBtn}
                   <Pressable accessibilityRole="button" accessibilityLabel="Search workspace" style={ctx.s.topButton} onPress={() => { E.setTab("Spend"); E.setSubpage("Search"); }}>
                     <Search size={18} color={ctx.T.onSurface} />
                   </Pressable>
@@ -512,44 +528,46 @@ function AppRoot() {
                   <Pressable accessibilityRole="button" accessibilityLabel="Open menu" style={ctx.s.avatar} onPress={() => E.setMoreOpen(true)}>
                     <Text style={{ color: PURE_WHITE, fontWeight: "700", fontSize: 12 }}>{initials}</Text>
                   </Pressable>
-                </View>
+                </WebHeaderTag>
               )}
 
-              <ScrollView contentContainerStyle={[ctx.s.content, ctx.layout.isDesktop ? ctx.s.desktopContentWrap : null]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-                {E.offline && (
-                  <Pressable accessibilityRole="button" accessibilityLabel="Retry workspace sync" onPress={() => { void E.refreshCloud(); }}>
-                    <Glass ctx={ctx} tone="errorContainer" style={{ marginBottom: 14 }}>
-                      <Text style={[ctx.s.title, { color: ctx.T.onErrorContainer }]}>Offline snapshot · read only</Text>
-                      <Text style={[ctx.s.meta, { marginTop: 3, color: ctx.T.onErrorContainer }]}>Showing saved data from this device. Reconnect and tap here to sync before editing.</Text>
-                    </Glass>
-                  </Pressable>
-                )}
-                {sub ? (
-                  <>
-                    {ctx.layout.isDesktop && (
-                      <Pressable accessibilityRole="button" style={ctx.s.backButton} onPress={E.goBack}>
-                        <ChevronLeft size={15} color={ctx.T.link} />
-                        <Text style={ctx.s.link}>Back to {E.backLabel}</Text>
-                      </Pressable>
-                    )}
-                    {renderSub()}
-                  </>
-                ) : Platform.OS === "web" ? (
-                  <View style={{ position: "relative" }}>
-                    {mountedTabs.map((tabName) => (
-                      <SpaWebView key={tabName} active={E.tab === tabName}>
-                        {renderTabByName(tabName)}
-                      </SpaWebView>
-                    ))}
-                  </View>
-                ) : (
-                  renderTabByName(E.tab)
-                )}
-                <View style={{ height: ctx.layout.isDesktop ? 48 : ctx.layout.isShort ? 124 : 148 }} />
-              </ScrollView>
+              <WebMainTag id="main-content" tabIndex={-1} style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0, outline: "none" }}>
+                <ScrollView contentContainerStyle={[ctx.s.content, ctx.layout.isDesktop ? ctx.s.desktopContentWrap : null]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                  {E.offline && (
+                    <Pressable accessibilityRole="button" accessibilityLabel="Retry workspace sync" onPress={() => { void E.refreshCloud(); }}>
+                      <Glass ctx={ctx} tone="errorContainer" style={{ marginBottom: 14 }}>
+                        <Text style={[ctx.s.title, { color: ctx.T.onErrorContainer }]}>Offline mode · read only</Text>
+                        <Text style={[ctx.s.meta, { marginTop: 3, color: ctx.T.onErrorContainer }]}>Showing saved data. Reconnect and tap here to sync before editing.</Text>
+                      </Glass>
+                    </Pressable>
+                  )}
+                  {sub ? (
+                    <>
+                      {ctx.layout.isDesktop && (
+                        <Pressable accessibilityRole="button" style={ctx.s.backButton} onPress={E.goBack}>
+                          <ChevronLeft size={15} color={ctx.T.link} />
+                          <Text style={ctx.s.link}>Back to {E.backLabel}</Text>
+                        </Pressable>
+                      )}
+                      {renderSub()}
+                    </>
+                  ) : Platform.OS === "web" ? (
+                    <View style={{ position: "relative" }}>
+                      {mountedTabs.map((tabName) => (
+                        <SpaWebView key={tabName} active={E.tab === tabName}>
+                          {renderTabByName(tabName)}
+                        </SpaWebView>
+                      ))}
+                    </View>
+                  ) : (
+                    renderTabByName(E.tab)
+                  )}
+                  <View style={{ height: ctx.layout.isDesktop ? 48 : ctx.layout.isShort ? 124 : 148 }} />
+                </ScrollView>
+              </WebMainTag>
 
               {!!E.toast && (
-                <View pointerEvents="none" style={{ position: "absolute", bottom: ctx.layout.isDesktop ? 24 : ctx.layout.isShort ? 84 : 96, left: ctx.layout.pad, right: ctx.layout.pad, alignItems: "center" }}>
+                <View pointerEvents="none" accessibilityLiveRegion="polite" style={{ position: "absolute", bottom: ctx.layout.isDesktop ? 24 : ctx.layout.isShort ? 84 : 96, left: ctx.layout.pad, right: ctx.layout.pad, alignItems: "center" }}>
                   <View style={{ backgroundColor: PALETTE.emeraldPrimary, borderColor: "rgba(255,255,255,0.28)", borderWidth: 1, borderRadius: 9999, paddingVertical: 11, paddingHorizontal: 18, maxWidth: 460 }}>
                     <Text style={{ ...TYPOGRAPHY.labelSm, color: PURE_WHITE, textAlign: "center" }}>{E.toast}</Text>
                   </View>
@@ -566,7 +584,7 @@ function AppRoot() {
                     </LinearGradient>
                   </Pressable>
 
-                  <View pointerEvents="box-none" style={ctx.s.navOuter}>
+                  <WebNavTag aria-label="Primary" pointerEvents="box-none" style={ctx.s.navOuter}>
                     <View style={[ctx.s.navWrap, webGlassNav]}>
                       {Platform.OS === "android" ? (
                         <View style={ctx.s.nav}>{navItems}</View>
@@ -574,21 +592,21 @@ function AppRoot() {
                         <BlurView intensity={68} tint={ctx.T.name as any} style={ctx.s.nav}>{navItems}</BlurView>
                       )}
                     </View>
-                  </View>
+                  </WebNavTag>
                 </>
               )}
             </View>
           </View>
 
-          {/* More Menu Sheet / Dialog */}
+          {/* Desktop Account Popover vs Mobile Menu Sheet */}
           {Platform.OS === "web" ? (
             <AdaptiveDialog
               visible={E.moreOpen}
               onClose={() => E.setMoreOpen(false)}
-              title="Menu"
+              title={ctx.layout.isDesktop ? "Account" : "Menu"}
               subtitle={E.profile?.email}
               ctx={ctx}
-              maxWidth={440}
+              maxWidth={ctx.layout.isDesktop ? 400 : 440}
             >
               <Pressable accessibilityRole="button" onPress={() => { E.setMoreOpen(false); E.setSubpage("Settings"); }} style={[ctx.s.profileCard, { borderRadius: RADII.md, backgroundColor: ctx.T.surfaceContainerLow, borderWidth: 1, borderColor: ctx.T.outlineVariant }]}>
                 <View style={ctx.s.profileAvatar}><Text style={{ color: PURE_WHITE, fontWeight: "700" }}>{initials}</Text></View>
@@ -596,18 +614,60 @@ function AppRoot() {
                   <Text style={ctx.s.title}>{E.profile?.fullName}</Text>
                   <Text style={ctx.s.meta}>{E.profile?.email}</Text>
                 </View>
-                <Badge ctx={ctx} label="Edit" tone="primary" />
+                <Badge ctx={ctx} label="Settings" tone="primary" />
               </Pressable>
-              {MORE_ITEMS.map((item) => (
-                <Pressable key={item.title} accessibilityRole="button" style={ctx.s.moreRow} onPress={() => openMoreItem(item)}>
-                  <View style={ctx.s.moreIcon}><item.icon size={16} color={ctx.T.onPrimaryContainer} /></View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={ctx.s.title}>{item.title}</Text>
-                    <Text style={ctx.s.meta}>{item.desc}</Text>
+
+              <Pressable
+                accessibilityRole="button"
+                style={ctx.s.moreRow}
+                onPress={() => { void E.toggleTheme(); }}
+              >
+                <View style={ctx.s.moreIcon}>
+                  {E.themeName === "dark" ? <Sun size={16} color={ctx.T.onPrimaryContainer} /> : <Moon size={16} color={ctx.T.onPrimaryContainer} />}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={ctx.s.title}>Appearance</Text>
+                  <Text style={ctx.s.meta}>{E.themeName === "dark" ? "Dark mode · tap to switch to light" : "Light mode · tap to switch to dark"}</Text>
+                </View>
+              </Pressable>
+
+              {ctx.layout.isDesktop ? (
+                <>
+                  <Pressable accessibilityRole="button" style={ctx.s.moreRow} onPress={() => openMoreItem({ key: "Subscription", title: "Subscription" })}>
+                    <View style={ctx.s.moreIcon}><CreditCard size={16} color={ctx.T.onPrimaryContainer} /></View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={ctx.s.title}>Subscription</Text>
+                      <Text style={ctx.s.meta}>Current plan: {E.subscription.plan.toUpperCase()}</Text>
+                    </View>
+                    <ChevronLeft size={15} color={ctx.T.outline} style={{ transform: [{ rotate: "180deg" }] }} />
+                  </Pressable>
+                  <Pressable accessibilityRole="button" style={ctx.s.moreRow} onPress={() => openMoreItem({ key: "Help & support", title: "Help & support" })}>
+                    <View style={ctx.s.moreIcon}><CircleHelp size={16} color={ctx.T.onPrimaryContainer} /></View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={ctx.s.title}>Help & support</Text>
+                      <Text style={ctx.s.meta}>FAQ & system diagnostics</Text>
+                    </View>
+                    <ChevronLeft size={15} color={ctx.T.outline} style={{ transform: [{ rotate: "180deg" }] }} />
+                  </Pressable>
+                </>
+              ) : (
+                MORE_GROUPS.map((group) => (
+                  <View key={group.heading} style={{ marginTop: 10 }}>
+                    <Text style={[ctx.s.meta, { fontSize: 11, fontWeight: "700", letterSpacing: 0.6, marginBottom: 4, paddingHorizontal: 4 }]}>{group.heading.toUpperCase()}</Text>
+                    {group.items.map((item) => (
+                      <Pressable key={item.key} accessibilityRole="button" style={ctx.s.moreRow} onPress={() => openMoreItem(item)}>
+                        <View style={ctx.s.moreIcon}><item.icon size={16} color={ctx.T.onPrimaryContainer} /></View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={ctx.s.title}>{item.title}</Text>
+                          <Text style={ctx.s.meta}>{item.desc}</Text>
+                        </View>
+                        <ChevronLeft size={15} color={ctx.T.outline} style={{ transform: [{ rotate: "180deg" }] }} />
+                      </Pressable>
+                    ))}
                   </View>
-                  <ChevronLeft size={15} color={ctx.T.outline} style={{ transform: [{ rotate: "180deg" }] }} />
-                </Pressable>
-              ))}
+                ))
+              )}
+
               <Pressable accessibilityRole="button" style={[ctx.s.deleteButton, { marginTop: 14 }]} onPress={() => { E.setMoreOpen(false); void E.logout(); }}>
                 <Text style={{ ...TYPOGRAPHY.labelLg, color: ctx.T.onErrorContainer }}>Sign out</Text>
               </Pressable>
@@ -630,15 +690,29 @@ function AppRoot() {
                     <Badge ctx={ctx} label="Edit" tone="primary" />
                   </Pressable>
                   <ScrollView style={{ maxHeight: 380 }} showsVerticalScrollIndicator={false}>
-                    {MORE_ITEMS.map((item) => (
-                      <Pressable key={item.title} accessibilityRole="button" style={ctx.s.moreRow} onPress={() => openMoreItem(item)}>
-                        <View style={ctx.s.moreIcon}><item.icon size={16} color={ctx.T.onPrimaryContainer} /></View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={ctx.s.title}>{item.title}</Text>
-                          <Text style={ctx.s.meta}>{item.desc}</Text>
-                        </View>
-                        <ChevronLeft size={15} color={ctx.T.outline} style={{ transform: [{ rotate: "180deg" }] }} />
-                      </Pressable>
+                    <Pressable accessibilityRole="button" style={ctx.s.moreRow} onPress={() => { void E.toggleTheme(); }}>
+                      <View style={ctx.s.moreIcon}>
+                        {E.themeName === "dark" ? <Sun size={16} color={ctx.T.onPrimaryContainer} /> : <Moon size={16} color={ctx.T.onPrimaryContainer} />}
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={ctx.s.title}>Appearance</Text>
+                        <Text style={ctx.s.meta}>{E.themeName === "dark" ? "Dark mode" : "Light mode"}</Text>
+                      </View>
+                    </Pressable>
+                    {MORE_GROUPS.map((group) => (
+                      <View key={group.heading} style={{ marginTop: 8 }}>
+                        <Text style={[ctx.s.meta, { fontSize: 11, fontWeight: "700", letterSpacing: 0.6, marginBottom: 4, paddingHorizontal: 4 }]}>{group.heading.toUpperCase()}</Text>
+                        {group.items.map((item) => (
+                          <Pressable key={item.key} accessibilityRole="button" style={ctx.s.moreRow} onPress={() => openMoreItem(item)}>
+                            <View style={ctx.s.moreIcon}><item.icon size={16} color={ctx.T.onPrimaryContainer} /></View>
+                            <View style={{ flex: 1 }}>
+                              <Text style={ctx.s.title}>{item.title}</Text>
+                              <Text style={ctx.s.meta}>{item.desc}</Text>
+                            </View>
+                            <ChevronLeft size={15} color={ctx.T.outline} style={{ transform: [{ rotate: "180deg" }] }} />
+                          </Pressable>
+                        ))}
+                      </View>
                     ))}
                     <Pressable accessibilityRole="button" style={[ctx.s.deleteButton, { marginTop: 12 }]} onPress={() => { E.setMoreOpen(false); void E.logout(); }}>
                       <Text style={{ ...TYPOGRAPHY.labelLg, color: ctx.T.onErrorContainer }}>Sign out</Text>
@@ -704,19 +778,20 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
   const [receivedAmount, setReceivedAmount] = useState("");
   const [date, setDate] = useState(ctx.iso());
   const [note, setNote] = useState("");
+  const [moreOpen, setMoreOpen] = useState(false);
   const [restoredDraft, setRestoredDraft] = useState(false);
 
-  const frequentThoughts = useMemo(() => buildFrequentThoughts(E.tx), [E.tx]);
+  const frequentThoughts = useMemo(() => buildFrequentThoughts(E.tx).slice(0, 3), [E.tx]);
   const parsedThought = useMemo(() => parseUserThought(thought), [thought]);
 
   const expenseCats = useMemo(() => {
     const fromDb = E.categories.filter((c) => c.type === "expense").map((c) => c.name);
-    return [...new Set([...fromDb, "Food & Dining", "Transport", "Shopping", "Bills & Utilities", "Healthcare", "Entertainment", "Other"])].slice(0, 10);
+    return [...new Set([...fromDb, "Food & Dining", "Transport", "Shopping", "Bills & Utilities", "Healthcare", "Entertainment", "Other"])].slice(0, 8);
   }, [E.categories]);
 
   const incomeCats = useMemo(() => {
     const fromDb = E.categories.filter((c) => c.type === "income").map((c) => c.name);
-    return [...new Set([...fromDb, "Salary", "Freelance", "Interest", "Gift", "Other Income"])].slice(0, 8);
+    return [...new Set([...fromDb, "Salary", "Freelance", "Interest", "Gift", "Other Income"])].slice(0, 6);
   }, [E.categories]);
 
   useEffect(() => {
@@ -780,6 +855,7 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
     setReceivedAmount("");
     setNote("");
     setDate(ctx.iso());
+    setMoreOpen(false);
     setRestoredDraft(false);
     void saveQuickAddDraft(null);
   };
@@ -790,7 +866,7 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
   const amountCurrency = ["Expense", "Income", "Transfer"].includes(kind) || (kind === "Bill" && sourceAccount)
     ? sourceAccount?.currency || E.currency
     : currency;
-  const accountLabel = (account: (typeof E.accounts)[number]) => `${account.name} · ${account.currency} · ${account.id.slice(0, 6)}`;
+  const accountLabel = (account: (typeof E.accounts)[number]) => formatAccountLabel(account, E.accounts);
   const KINDS = ["Expense", "Income", "Transfer", "Due", "Bill", "Goal", "Investment"];
   const close = () => { E.setQuickOpen(false); };
   const save = () => {
@@ -821,11 +897,11 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
 
   const body = (
     <>
-      <View style={{ marginBottom: 12, padding: 14, borderRadius: RADII.md, borderWidth: 1, borderColor: ctx.T.edgeStrong, backgroundColor: ctx.T.glassEmerald }}>
-        <View style={[ctx.s.herotop, { marginBottom: 8 }]}>
+      <View style={{ marginBottom: 12, padding: 12, borderRadius: RADII.md, borderWidth: 1, borderColor: ctx.T.edgeStrong, backgroundColor: ctx.T.glassEmerald }}>
+        <View style={[ctx.s.herotop, { marginBottom: 6 }]}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Zap size={15} color={ctx.T.link} />
-            <Text style={[ctx.s.meta, { color: ctx.T.link, fontWeight: "700" }]}>Thought Catcher</Text>
+            <Text style={[ctx.s.meta, { color: ctx.T.link, fontWeight: "700" }]}>Smart entry</Text>
           </View>
           {(restoredDraft || thought || name || amount) ? (
             <Pressable accessibilityRole="button" onPress={clearFields}>
@@ -834,19 +910,19 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
           ) : null}
         </View>
         <TextInput
-          accessibilityLabel="Quick thought input"
+          accessibilityLabel="Quick entry text"
           value={thought}
           onChangeText={applyThoughtText}
           autoFocus={Platform.OS === "web"}
           returnKeyType="done"
           onSubmitEditing={() => { if (canSave) save(); }}
-          placeholder="Type naturally: “Coffee 180”, “Maya owes me 1500”, “Rent 18000 monthly”"
+          placeholder="e.g. “Coffee 180”, “Maya owes me 1500”, “Rent 18000 monthly”"
           placeholderTextColor={ctx.T.outline}
           style={[ctx.s.input, { marginBottom: parsedThought ? 6 : 0 }]}
         />
         {!!parsedThought && (
           <Text style={ctx.s.meta}>
-            Detected: {parsedThought.kind}{parsedThought.extra ? ` · ${parsedThought.extra}` : ""}{parsedThought.amount ? ` · ${parsedThought.currency || amountCurrency} ${parsedThought.amount}` : ""}
+            {parsedThought.kind}{parsedThought.extra ? ` · ${parsedThought.extra}` : ""}{parsedThought.amount ? ` · ${parsedThought.currency || amountCurrency} ${parsedThought.amount}` : ""}
           </Text>
         )}
         {!!frequentThoughts.length && (
@@ -878,7 +954,7 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
         accessibilityLabel="Item name or description"
         value={name}
         onChangeText={setName}
-        placeholder={kind === "Due" ? "Person or loan name" : kind === "Bill" ? "Bill name (e.g. Rent)" : kind === "Goal" ? "Goal name" : kind === "Investment" ? "Asset name" : "What was it for?"}
+        placeholder={kind === "Due" ? "Person or entity" : kind === "Bill" ? "Bill name (e.g. Rent)" : kind === "Goal" ? "Goal name" : kind === "Investment" ? "Asset name" : "Description"}
         placeholderTextColor={ctx.T.outline}
         style={ctx.s.input}
       />
@@ -889,7 +965,7 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
 
       {(accountBasedKind || kind === "Bill") && (
         <>
-          <Text style={[ctx.s.meta, { marginBottom: 5, fontWeight: "600" }]}>Account</Text>
+          <Text style={[ctx.s.meta, { marginBottom: 4, fontWeight: "600" }]}>Account</Text>
           {E.accounts.length ? (
             <Chips
               ctx={ctx}
@@ -902,23 +978,16 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
               }}
             />
           ) : (
-            <Text style={ctx.s.meta}>Add an account before saving transactions.</Text>
+            <View style={{ marginBottom: 10 }}>
+              <Text style={ctx.s.meta}>No account yet.</Text>
+              <Pressable accessibilityRole="button" onPress={() => { close(); E.setSubpage("Accounts"); }} style={{ paddingVertical: 6 }}>
+                <Text style={ctx.s.link}>Create an account first →</Text>
+              </Pressable>
+            </View>
           )}
         </>
       )}
 
-      {!accountBasedKind && kind !== "Transfer" && (
-        <TextInput
-          accessibilityLabel="Currency code"
-          value={currency}
-          onChangeText={(value) => setCurrency(value.toUpperCase().slice(0, 3))}
-          autoCapitalize="characters"
-          maxLength={3}
-          placeholder="Currency code, e.g. USD"
-          placeholderTextColor={ctx.T.outline}
-          style={ctx.s.input}
-        />
-      )}
       {kind === "Investment" && (
         <TextInput accessibilityLabel="Current value" value={currentValue} onChangeText={setCurrentValue} placeholder="Current value (optional)" keyboardType="decimal-pad" placeholderTextColor={ctx.T.outline} style={ctx.s.input} />
       )}
@@ -944,18 +1013,39 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
         </>
       )}
 
-      <DateField ctx={ctx} label="Date" value={date} onChangeText={setDate} />
-
-      {(kind === "Expense" || kind === "Income" || kind === "Transfer") && (
-        <Pressable accessibilityRole="button" onPress={() => { E.setQuickOpen(false); E.setSubpage("Add transaction"); }} style={{ paddingVertical: 8 }}>
-          <Text style={ctx.s.link}>Open full transaction form</Text>
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginVertical: 4 }}>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: moreOpen }} onPress={() => setMoreOpen((v) => !v)} style={{ paddingVertical: 6 }}>
+          <Text style={ctx.s.link}>{moreOpen ? "Hide date & note" : `Date (${ctx.fmtDate(date)}) & note`}</Text>
         </Pressable>
+        {(kind === "Expense" || kind === "Income" || kind === "Transfer") && (
+          <Pressable accessibilityRole="button" onPress={() => { E.setQuickOpen(false); E.setSubpage("Add transaction"); }} style={{ paddingVertical: 6 }}>
+            <Text style={ctx.s.meta}>Full form →</Text>
+          </Pressable>
+        )}
+      </View>
+
+      {moreOpen && (
+        <View style={{ marginTop: 4 }}>
+          <DateField ctx={ctx} label="Date" value={date} onChangeText={setDate} />
+          {!accountBasedKind && kind !== "Transfer" && (
+            <Field
+              ctx={ctx}
+              label="Currency (ISO)"
+              value={currency}
+              onChangeText={(value) => setCurrency(value.toUpperCase().slice(0, 3))}
+              maxLength={3}
+              placeholder="INR"
+            />
+          )}
+          <Field ctx={ctx} label="Note (optional)" value={note} onChangeText={setNote} placeholder="Add a brief note" />
+        </View>
       )}
+
       <Pressable accessibilityRole="button" style={[ctx.s.save, !canSave ? { opacity: 0.52 } : null]} disabled={!canSave} onPress={save}>
         <Text style={ctx.s.saveText}>Save {kind.toLowerCase()}</Text>
         <Plus size={17} color={PURE_WHITE} />
       </Pressable>
-      <View style={{ height: 12 }} />
+      <View style={{ height: 8 }} />
     </>
   );
 
@@ -964,7 +1054,7 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
       visible={E.quickOpen}
       onClose={close}
       title="Quick Add"
-      subtitle="Capture it while it's on your mind"
+      subtitle="Log anything in seconds"
       ctx={ctx}
     >
       {body}
@@ -977,6 +1067,7 @@ function AuthGate({ E, ctx }: { E: Engine; ctx: Ctx }) {
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState(E.authEmail || "");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [currency, setCurrency] = useState("INR");
   const [customCurrency, setCustomCurrency] = useState("");
   const mode = E.authMode === "signup" ? "signup" : E.authMode === "reset" ? "reset" : "login";
@@ -1010,9 +1101,9 @@ function AuthGate({ E, ctx }: { E: Engine; ctx: Ctx }) {
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
           <View style={[ctx.s.bg, { alignItems: "center" }]}>
             <AmbientOrbs ctx={ctx} />
-            <ScrollView style={{ width: "100%", maxWidth: 420 }} contentContainerStyle={[ctx.s.auth, { justifyContent: "space-between", minHeight: "100%" }]} keyboardShouldPersistTaps="handled">
+            <ScrollView style={{ width: "100%", maxWidth: 420 }} contentContainerStyle={[ctx.s.auth, { justifyContent: "center", minHeight: "100%" }]} keyboardShouldPersistTaps="handled">
               {/* Top Brand + Theme Toggle */}
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 20 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 24 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                   <View style={[ctx.s.mark, { width: 38, height: 38, borderRadius: RADII.default }]}>
                     <Wallet size={20} color={PURE_WHITE} />
@@ -1025,17 +1116,17 @@ function AuthGate({ E, ctx }: { E: Engine; ctx: Ctx }) {
                   style={ctx.s.topButton}
                   onPress={E.toggleLocalTheme}
                 >
-                  <Contrast size={18} color={ctx.T.onSurface} />
+                  {ctx.T.name === "dark" ? <Sun size={18} color={ctx.T.onSurface} /> : <Moon size={18} color={ctx.T.onSurface} />}
                 </Pressable>
               </View>
 
-              <View style={{ marginVertical: "auto" } as any}>
+              <View>
                 <View style={{ marginBottom: 18 }}>
-                  <Text style={ctx.s.h1}>
-                    {signup ? "Create your workspace" : resetting ? "Reset password" : "Welcome back"}
+                  <Text accessibilityRole="header" style={ctx.s.h1}>
+                    {signup ? "Create your account" : resetting ? "Reset password" : "Welcome back"}
                   </Text>
                   <Text style={[ctx.s.sub, { marginTop: 4 }]}>
-                    {signup ? "Set your preferred currency and start tracking in seconds." : resetting ? "Enter your email and we will send a secure recovery link." : "Sign in to sync your balances, dues, goals, and bills."}
+                    {signup ? "Choose your currency and start tracking." : resetting ? "We'll send a recovery link to your email." : "Sign in to your personal finance workspace."}
                   </Text>
                 </View>
 
@@ -1057,43 +1148,44 @@ function AuthGate({ E, ctx }: { E: Engine; ctx: Ctx }) {
                 )}
 
                 <Glass ctx={ctx} style={{ borderRadius: RADII.lg }} contentStyle={{ padding: 20, gap: 14 }}>
-                  {/* 3-Tab Mode Switcher Pill */}
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      gap: 4,
-                      padding: 4,
-                      borderRadius: RADII.full,
-                      backgroundColor: ctx.T.surfaceContainerLow,
-                      borderWidth: 1,
-                      borderColor: ctx.T.outlineVariant,
-                    }}
-                  >
-                    {([["login", "Sign in"], ["signup", "Sign up"], ["reset", "Reset"]] as const).map(([key, label]) => {
-                      const active = mode === key;
-                      return (
-                        <Pressable
-                          key={key}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: active }}
-                          onPress={() => { E.setAuthError(""); E.setAuthInfo(""); E.setAuthMode(key); }}
-                          style={{
-                            flex: 1,
-                            paddingVertical: 8,
-                            borderRadius: RADII.full,
-                            backgroundColor: active ? ctx.T.primary : "transparent",
-                            alignItems: "center",
-                          }}
-                        >
-                          <Text style={{ ...TYPOGRAPHY.labelSm, color: active ? ctx.T.onPrimary : ctx.T.onSurfaceVariant }}>{label}</Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
+                  {!resetting && (
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        gap: 4,
+                        padding: 4,
+                        borderRadius: RADII.full,
+                        backgroundColor: ctx.T.surfaceContainerLow,
+                        borderWidth: 1,
+                        borderColor: ctx.T.outlineVariant,
+                      }}
+                    >
+                      {([["login", "Sign in"], ["signup", "Create account"]] as const).map(([key, label]) => {
+                        const active = mode === key;
+                        return (
+                          <Pressable
+                            key={key}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: active }}
+                            onPress={() => { E.setAuthError(""); E.setAuthInfo(""); E.setAuthMode(key); }}
+                            style={{
+                              flex: 1,
+                              paddingVertical: 8,
+                              borderRadius: RADII.full,
+                              backgroundColor: active ? ctx.T.primary : "transparent",
+                              alignItems: "center",
+                            }}
+                          >
+                            <Text style={{ ...TYPOGRAPHY.labelSm, color: active ? ctx.T.onPrimary : ctx.T.onSurfaceVariant }}>{label}</Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  )}
 
                   {!E.cloud && (
                     <Text style={[ctx.s.help, { marginTop: 0 }]}>
-                      Authentication is unavailable until EXPO_PUBLIC_API_URL is configured for the backend API.
+                      Backend API URL (EXPO_PUBLIC_API_URL) is not configured.
                     </Text>
                   )}
 
@@ -1101,11 +1193,11 @@ function AuthGate({ E, ctx }: { E: Engine; ctx: Ctx }) {
                     <>
                       <View>
                         <Text style={[ctx.s.meta, { marginBottom: 4, color: ctx.T.onSurface, fontWeight: "600" }]}>Full name</Text>
-                        <TextInput value={name} onChangeText={setName} autoCapitalize="words" autoComplete="name" returnKeyType="next" placeholder="Aarav Mehta" placeholderTextColor={ctx.T.outline} style={[ctx.s.input, { marginBottom: 0 }]} />
+                        <TextInput accessibilityLabel="Full name" value={name} onChangeText={setName} autoCapitalize="words" autoComplete="name" textContentType="name" returnKeyType="next" placeholder="Aarav Mehta" placeholderTextColor={ctx.T.outline} style={[ctx.s.input, { marginBottom: 0 }]} />
                       </View>
                       <View>
                         <Text style={[ctx.s.meta, { marginBottom: 4, color: ctx.T.onSurface, fontWeight: "600" }]}>Phone number</Text>
-                        <TextInput value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" returnKeyType="next" placeholder="+91 98765 43210" placeholderTextColor={ctx.T.outline} style={[ctx.s.input, { marginBottom: 0 }]} />
+                        <TextInput accessibilityLabel="Phone number" value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" returnKeyType="next" placeholder="+91 98765 43210" placeholderTextColor={ctx.T.outline} style={[ctx.s.input, { marginBottom: 0 }]} />
                       </View>
                     </>
                   )}
@@ -1132,14 +1224,21 @@ function AuthGate({ E, ctx }: { E: Engine; ctx: Ctx }) {
 
                   {!resetting && (
                     <View>
-                      <Text style={[ctx.s.meta, { marginBottom: 4, color: ctx.T.onSurface, fontWeight: "600" }]}>Password</Text>
+                      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                        <Text style={[ctx.s.meta, { color: ctx.T.onSurface, fontWeight: "600" }]}>Password</Text>
+                        {!signup && (
+                          <Pressable accessibilityRole="button" disabled={E.authBusy} onPress={() => { E.setAuthError(""); E.setAuthInfo(""); E.setAuthMode("reset"); }}>
+                            <Text style={ctx.s.link}>Forgot password?</Text>
+                          </Pressable>
+                        )}
+                      </View>
                       <View style={[ctx.s.input, { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 0 }]}>
                         <Lock size={17} color={ctx.T.onSurfaceVariant} />
                         <TextInput
                           accessibilityLabel="Password"
                           value={password}
                           onChangeText={setPassword}
-                          secureTextEntry
+                          secureTextEntry={!showPassword}
                           autoCapitalize="none"
                           autoComplete={signup ? "new-password" : "current-password"}
                           textContentType={signup ? "newPassword" : "password"}
@@ -1149,6 +1248,15 @@ function AuthGate({ E, ctx }: { E: Engine; ctx: Ctx }) {
                           placeholderTextColor={ctx.T.outline}
                           style={{ flex: 1, color: ctx.T.onSurface, ...TYPOGRAPHY.bodyMd }}
                         />
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={showPassword ? "Hide password" : "Show password"}
+                          accessibilityState={{ checked: showPassword }}
+                          onPress={() => setShowPassword((v) => !v)}
+                          hitSlop={8}
+                        >
+                          {showPassword ? <EyeOff size={17} color={ctx.T.onSurfaceVariant} /> : <Eye size={17} color={ctx.T.onSurfaceVariant} />}
+                        </Pressable>
                       </View>
                     </View>
                   )}
@@ -1206,30 +1314,14 @@ function AuthGate({ E, ctx }: { E: Engine; ctx: Ctx }) {
                     </Text>
                   </Pressable>
 
-                  <View style={{ paddingTop: 10, borderTopWidth: 1, borderTopColor: ctx.T.divider, alignItems: "center", gap: 8 }}>
-                    {!signup && !resetting && (
-                      <Pressable accessibilityRole="button" disabled={E.authBusy} onPress={() => { E.setAuthError(""); E.setAuthInfo(""); E.setAuthMode("reset"); }}>
-                        <Text style={ctx.s.link}>Forgot password?</Text>
-                      </Pressable>
-                    )}
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={E.authBusy}
-                      onPress={() => { E.setAuthError(""); E.setAuthInfo(""); setPassword(""); E.setAuthMode(signup || resetting ? "login" : "signup"); }}
-                    >
-                      <Text style={[ctx.s.meta, { color: ctx.T.onSurface, fontWeight: "600" }]}>
-                        {signup ? "Already have an account? Sign in" : resetting ? "Back to sign in" : "New here? Create an account"}
-                      </Text>
-                    </Pressable>
-                  </View>
+                  {resetting && (
+                    <GhostButton
+                      ctx={ctx}
+                      label="Back to sign in"
+                      onPress={() => { E.setAuthError(""); E.setAuthInfo(""); setPassword(""); E.setAuthMode("login"); }}
+                    />
+                  )}
                 </Glass>
-              </View>
-
-              <View style={{ paddingTop: 18, alignItems: "center" }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <ShieldCheck size={14} color={ctx.T.link} />
-                  <Text style={ctx.s.meta}>End-to-end private workspace · Finsight Glass UI</Text>
-                </View>
               </View>
             </ScrollView>
           </View>

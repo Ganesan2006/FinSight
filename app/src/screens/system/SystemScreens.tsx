@@ -6,18 +6,18 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, Text, TextInput, View } from "react-native";
 import * as Crypto from "expo-crypto";
 import {
-  Activity, BarChart3, Bell, Check, ChevronLeft, ChevronRight, CreditCard, FileText,
-  Globe, KeyRound, Moon, Pencil, Search, Settings, Share2, ShieldCheck, Sparkles, Sun, Trash2, Upload,
+  Activity, Check, ChevronLeft, ChevronRight, CreditCard, FileText,
+  Globe, KeyRound, Moon, Pencil, Search, Settings, ShieldCheck, Sun, Trash2, Upload,
 } from "lucide-react-native";
 import { ScreenProps } from "../types";
 import {
-  Accordion, AmountField, Badge, Bar, Chips, DateField, EmptyState, Field, Glass, Header, PrimaryButton, Row, Section,
+  Accordion, AmountField, Badge, Bar, Chips, DateField, EmptyState, Field, GhostButton, Glass, Header, PrimaryButton, Row, Section,
 } from "../../components/glass/primitives";
 import { AdaptiveDialog } from "../../components/web/WebDialog";
 import * as rest from "../../lib/restClient";
 import type { SubscriptionPlan, SubscriptionRecord } from "../../lib/restClient";
 import { IosShortcutBridgeCard, SmsReviewList, useSmsImportFlow } from "../../components/sms/SmsImportPanel";
-import { formatCurrency, localIsoDate } from "../../lib/format";
+import { formatAccountLabel, formatCurrency, localIsoDate } from "../../lib/format";
 import { yieldToMain } from "../../lib/webScheduling";
 import { FONT_FAMILY, RADII, TYPOGRAPHY } from "../../theme/glass";
 
@@ -112,10 +112,7 @@ export function NotificationsScreen({ E, ctx }: ScreenProps) {
   return (
     <>
       <View style={[ctx.s.herotop, { marginBottom: 14 }]}>
-        <View>
-          <Text style={ctx.s.eyebrow}>FINSIGHT GLASS</Text>
-          <Text style={ctx.s.h1}>Notifications</Text>
-        </View>
+        <Text accessibilityRole="header" style={ctx.s.h1}>Notifications</Text>
         {alerts.length > 0 && (
           <Pressable accessibilityRole="button" onPress={E.markAllAlertsRead} style={[ctx.s.kindTile, { marginVertical: 0 }]}>
             <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.link }}>
@@ -210,10 +207,7 @@ export function SearchScreen({ E, ctx }: ScreenProps) {
   return (
     <>
       <View style={[ctx.s.herotop, { marginBottom: 12 }]}>
-        <View>
-          <Text style={ctx.s.eyebrow}>FINSIGHT GLASS</Text>
-          <Text style={ctx.s.h1}>Search workspace</Text>
-        </View>
+        <Text accessibilityRole="header" style={ctx.s.h1}>Search</Text>
         {Platform.OS === "web" && <Badge ctx={ctx} label="⌘K" tone="neutral" />}
       </View>
 
@@ -284,6 +278,10 @@ export function SettingsScreen({ E, ctx }: ScreenProps) {
   const [fullName, setFullName] = useState(E.profile?.fullName || "");
   const [monthlyIncomeValue, setMonthlyIncomeValue] = useState(String(E.monthlyIncome || ""));
   const [incomeCurrency, setIncomeCurrency] = useState(E.monthlyIncomeCurrency || E.currency);
+  const [pasteSmsOpen, setPasteSmsOpen] = useState(false);
+  const [pastedSms, setPastedSms] = useState("");
+  const [pastedSender, setPastedSender] = useState("MANUAL-SMS");
+  const [pastedDate, setPastedDate] = useState(ctx.iso());
   const incomeCurrencyOptions = [...new Set([...CURRENCIES, E.currency, ...E.accounts.map((account) => account.currency)])];
   const sms = useSmsImportFlow(E);
 
@@ -357,15 +355,50 @@ export function SettingsScreen({ E, ctx }: ScreenProps) {
         <Row ctx={ctx} title="Plans & billing" sub={`Current plan: ${E.subscription.plan.toUpperCase()}`} amount="" icon={CreditCard} onPress={() => E.setSubpage("Subscription")} />
       </Glass>
 
-      <Section ctx={ctx} title="Data & privacy" />
+      <Section ctx={ctx} title="SMS import & privacy" />
       <Glass ctx={ctx} style={ctx.s.card}>
         <View style={ctx.s.cat}>
           <Text style={ctx.s.title}>Import payment SMS</Text>
           <Text style={[ctx.s.meta, { marginTop: 4, lineHeight: 18 }]}>
-            Nothing is read automatically. On Android, tap Review recent SMS to scan inbox alerts and confirm matches. On iOS, connect Apple Shortcuts or paste SMS.
+            {Platform.OS === "android"
+              ? "Scan up to 100 recent inbox alerts and review every match before saving."
+              : "Paste payment SMS alerts to parse and review them before saving."}
           </Text>
           <View style={{ marginTop: 12 }}>
-            <PrimaryButton ctx={ctx} label={sms.smsBusy ? "Reading messages…" : "Review recent SMS"} onPress={confirmSmsImport} disabled={sms.smsBusy || !E.cloud || Platform.OS !== "android"} />
+            {Platform.OS === "android" ? (
+              <PrimaryButton ctx={ctx} label={sms.smsBusy ? "Reading messages…" : "Review recent SMS"} onPress={confirmSmsImport} disabled={sms.smsBusy || !E.cloud} />
+            ) : (
+              <>
+                <GhostButton ctx={ctx} label={pasteSmsOpen ? "Hide SMS paste" : "Paste payment SMS"} onPress={() => setPasteSmsOpen((v) => !v)} />
+                {pasteSmsOpen && (
+                  <View style={{ marginTop: 10 }}>
+                    <Field
+                      ctx={ctx}
+                      label="Paste payment SMS alerts (blank line between multiple)"
+                      value={pastedSms}
+                      onChangeText={setPastedSms}
+                      multiline
+                      placeholder="e.g. Spent INR 450.00 on HDFC Bank Card XX5352 at Starbucks on 29-11-26."
+                    />
+                    <View style={{ flexDirection: "row", gap: 8 }}>
+                      <View style={{ flex: 1 }}>
+                        <Field ctx={ctx} label="Sender (optional)" value={pastedSender} onChangeText={setPastedSender} placeholder="HDFCBK" />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <DateField ctx={ctx} label="Message date" value={pastedDate} onChangeText={setPastedDate} />
+                      </View>
+                    </View>
+                    <PrimaryButton
+                      ctx={ctx}
+                      label={sms.smsBusy ? "Parsing SMS…" : "Preview parsed transactions"}
+                      loading={sms.smsBusy}
+                      disabled={sms.smsBusy || !E.cloud || !pastedSms.trim()}
+                      onPress={() => { void sms.parsePastedSms(pastedSms, pastedSender, pastedDate); }}
+                    />
+                  </View>
+                )}
+              </>
+            )}
           </View>
           <SmsReviewList
             E={E}
@@ -384,13 +417,10 @@ export function SettingsScreen({ E, ctx }: ScreenProps) {
           />
           <IosShortcutBridgeCard ctx={ctx} />
         </View>
-        <Row ctx={ctx} title="Export data & CSV import" sub="JSON backup and CSV batch import" amount="" icon={Share2} onPress={() => E.setSubpage("Export data")} />
-        <Row ctx={ctx} title="Smart alerts" sub="Bills, budgets and goal warnings" amount={`${E.unreadAlertCount} unread`} icon={Bell} onPress={() => E.setSubpage("Notifications")} />
-        <Row ctx={ctx} title="Manage accounts" sub="Balances, reconcile & providers" amount="" icon={Settings} onPress={() => { E.setTab("Spend"); E.setSubpage("Accounts"); }} />
         <View style={ctx.s.securityNote}>
           <ShieldCheck size={16} color={ctx.T.link} />
           <Text style={[ctx.s.meta, { flex: 1, lineHeight: 18 }]}>
-            {E.cloud ? "Signed-in requests are scoped to your user ID by the backend." : "Connect to the backend API to save your workspace."}
+            {E.cloud ? "Raw SMS bodies are never stored. Requests are scoped to your account." : "Connect to the backend API to save your workspace."}
           </Text>
         </View>
       </Glass>
@@ -512,21 +542,6 @@ export function SubscriptionScreen({ E, ctx }: ScreenProps) {
         })}
       </View>
       {!!message && <Text style={ctx.s.help}>{message}</Text>}
-
-      <Section ctx={ctx} title="Planned for the future" right="ROADMAP" />
-      <Glass ctx={ctx} style={ctx.s.card}>
-        {[
-          [BarChart3, "Broker portfolio sync", "Groww, Kite and Angel One holdings"],
-          [CreditCard, "Card statement connections", "Visa, Mastercard and American Express"],
-          [Sparkles, "Paid billing tools", "Secure checkout, renewals and receipts"],
-        ].map(([Icon, title, description]: any[]) => (
-          <View key={title} style={ctx.s.row}>
-            <View style={ctx.s.rowIcon}><Icon size={16} color={ctx.T.onPrimaryContainer} /></View>
-            <View style={{ flex: 1 }}><Text style={ctx.s.title}>{title}</Text><Text style={[ctx.s.meta, { marginTop: 2 }]}>{description}</Text></View>
-            <Badge ctx={ctx} label="PLANNED" tone="neutral" />
-          </View>
-        ))}
-      </Glass>
     </>
   );
 }
@@ -543,7 +558,7 @@ export function DataScreen({ E, ctx }: ScreenProps) {
   const [expandedBatchId, setExpandedBatchId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const accountLabel = (account: (typeof E.accounts)[number]) => `${account.name} · ${account.currency} · ${account.id.slice(0, 6)}`;
+  const accountLabel = (account: (typeof E.accounts)[number]) => formatAccountLabel(account, E.accounts);
   const validRows = useMemo(() => (csvRows || []).filter(isRowValid), [csvRows]);
   const invalidCount = (csvRows?.length || 0) - validRows.length;
 
@@ -790,7 +805,7 @@ export function ExchangeRatesScreen({ E, ctx }: ScreenProps) {
             onPress={() => { void submit(); }}
             disabled={!/^[A-Z]{3}$/.test(fromCurrency) || !/^[A-Z]{3}$/.test(toCurrency) || fromCurrency === toCurrency || !(Number(rate) > 0) || !isValidIsoDate(effectiveOn)}
           />
-          {!!editingId && <Pressable onPress={clear}><Text style={ctx.s.authLink}>Cancel editing</Text></Pressable>}
+          {!!editingId && <GhostButton ctx={ctx} label="Cancel editing" onPress={clear} />}
         </View>
       </Glass>
 
@@ -996,7 +1011,7 @@ export function BudgetsScreen({ E, ctx }: ScreenProps) {
         <Chips ctx={ctx} options={["No rollover", "Rollover"]} value={rollover} onChange={setRollover} />
         <View style={{ paddingBottom: 8 }}>
           <PrimaryButton ctx={ctx} label={editingId ? "Update budget" : "Save monthly budget"} onPress={() => { void saveOrUpdate(); }} disabled={!category || !/^\d{4}-\d{2}-01$/.test(period) || !(Number(amount) > 0) || !/^[A-Z]{3}$/.test(budgetCurrency)} />
-          {editingId && <Pressable onPress={() => { setEditingId(null); setAmount(""); }}><Text style={ctx.s.authLink}>Cancel editing</Text></Pressable>}
+          {editingId && <GhostButton ctx={ctx} label="Cancel editing" onPress={() => { setEditingId(null); setAmount(""); }} />}
         </View>
       </Glass>
 
