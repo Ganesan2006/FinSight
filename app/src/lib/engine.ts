@@ -15,11 +15,15 @@ import { syncLocalBillReminders } from "./notifications";
 import { preloadAppAssets, scheduleTask } from "./webScheduling";
 import type { ConfirmOption } from "../components/web/WebDialog";
 
-export type Tab = "Spend" | "Due" | "Invest" | "Goal" | "Bill";
-export type Kind = "Expense" | "Income" | "Transfer" | "Due" | "Bill" | "Goal" | "Investment";
+export type Tab = "Overview" | "Activity" | "Planning" | "Wealth" | "More";
+export type LegacyTab = Tab | "Spend" | "Due" | "Invest" | "Goal" | "Bill";
+export type ActivityView = "ledger" | "accounts" | "categories" | "lending";
+export type PlanningView = "budgets" | "bills" | "goals";
+export type WealthView = "portfolio" | "networth" | "health";
+export type Kind = "Expense" | "Income" | "Transfer" | "Lending" | "Due" | "Bill" | "Goal" | "Goal contribution" | "Investment";
 
 export interface UserProfile { fullName: string; email: string; phone: string; currency?: string }
-export interface Account { id: string; name: string; type: string; balance: number; currency: string; institutionName?: string | null; accountMask?: string | null }
+export interface Account { id: string; name: string; type: string; balance: number; currency: string; institutionName?: string | null; accountMask?: string | null; updatedAt?: string | null }
 export interface Tx {
   id: string; title: string; category: string; amount: number; currency: string;
   toAmount?: number; toCurrency?: string; exchangeRate?: number;
@@ -85,6 +89,13 @@ export interface QuickInput {
   status?: "completed" | "pending";
   isRecurring?: boolean;
   attachmentNote?: string;
+  goalId?: string;
+}
+
+export interface UndoEntry {
+  label: string;
+  entity: "transactions" | "bills" | "dues" | "goals" | "investments";
+  id: string;
 }
 
 export interface ConfirmModalState {
@@ -106,7 +117,10 @@ export function useAppEngine() {
   const [authEmail, setAuthEmail] = useState("");
   const [deletionPending, setDeletionPending] = useState(false);
 
-  const [tab, setTab] = useState<Tab>("Spend");
+  const [tab, setTab] = useState<Tab>("Overview");
+  const [activityView, setActivityView] = useState<ActivityView>("ledger");
+  const [planningView, setPlanningView] = useState<PlanningView>("bills");
+  const [wealthView, setWealthView] = useState<WealthView>("portfolio");
   const [subpage, setSubpageState] = useState<string>("");
   const subpageRef = useRef("");
   const subpageHistory = useRef<string[]>([]);
@@ -123,8 +137,13 @@ export function useAppEngine() {
     setSubpageState(resolved);
   }, []);
   const goBack = useCallback(() => setSubpage(""), [setSubpage]);
-  const selectTab = useCallback((next: Tab) => {
-    setTab(next);
+  const selectTab = useCallback((next: LegacyTab) => {
+    if (next === "Spend") { setTab("Overview"); }
+    else if (next === "Due") { setTab("Activity"); setActivityView("lending"); }
+    else if (next === "Bill") { setTab("Planning"); setPlanningView("bills"); }
+    else if (next === "Goal") { setTab("Planning"); setPlanningView("goals"); }
+    else if (next === "Invest") { setTab("Wealth"); setWealthView("portfolio"); }
+    else { setTab(next); }
     subpageHistory.current = [];
     subpageRef.current = "";
     setSubpageState("");
@@ -139,10 +158,12 @@ export function useAppEngine() {
   }, []);
   const [moreOpen, setMoreOpen] = useState(false);
   const [toast, setToast] = useState<string>("");
+  const [lastUndo, setLastUndo] = useState<UndoEntry | null>(null);
   const [readAlertIds, setReadAlertIds] = useState<Record<string, boolean>>({});
   const [confirmModal, setConfirmModal] = useState<ConfirmModalState | null>(null);
   const [offline, setOffline] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   const [currency, setCurrency] = useState("INR");
   const [themeName, setThemeName] = useState<"dark" | "light">("dark");
@@ -310,7 +331,7 @@ export function useAppEngine() {
 
   // Derived smart alerts + unread tracking
   const smartAlerts = useMemo(() => {
-    const list: { id: string; title: string; body: string; tone: "error" | "warning" | "primary"; kind: "due" | "budget" | "goal"; actionLabel: string; targetSubpage: string; targetTab?: Tab }[] = [];
+    const list: { id: string; title: string; body: string; tone: "error" | "warning" | "primary"; kind: "due" | "budget" | "goal"; actionLabel: string; targetSubpage: string; targetTab?: LegacyTab }[] = [];
     overdueBills.forEach((b) => list.push({
       id: "ob-" + b.id, title: `Overdue bill: ${b.name}`,
       body: `${b.currency} ${remainingBillAmount(b).toLocaleString()} was due on ${b.date}. Mark it paid to clear this alert.`,
@@ -332,7 +353,7 @@ export function useAppEngine() {
     dues.filter((d) => d.direction === "owed_to_me" && d.date && d.date < todayIso && d.amount - d.paid > 0).forEach((d) => list.push({
       id: "od-" + d.id, title: `Collect from ${d.person}`,
       body: `${d.currency} ${(d.amount - d.paid).toLocaleString()} is past its ${d.date} due date.`,
-      tone: "primary", kind: "due", actionLabel: "Open Due tab", targetSubpage: "", targetTab: "Due",
+      tone: "primary", kind: "due", actionLabel: "Open Lending", targetSubpage: "", targetTab: "Due",
     }));
     const currencyGoals = goals.filter((g) => g.currency === currency);
     if (currencyGoals.length) {
@@ -357,7 +378,19 @@ export function useAppEngine() {
   // ---------- REST sync helpers ----------
   const hydrateFromSync = (p: rest.SyncPayload) => {
     const accMap: Record<string, string> = {};
-    setAccounts((p.accounts || []).map((a: any) => { accMap[a.id] = a.name || "Account"; return { id: a.id, name: a.name || "Account", type: a.type || "bank", balance: Number(a.balance || 0), currency: a.currency || p.profile?.currency || "INR", institutionName: a.institution_name || null, accountMask: a.account_mask || null }; }));
+    setAccounts((p.accounts || []).map((a: any) => {
+      accMap[a.id] = a.name || "Account";
+      return {
+        id: a.id,
+        name: a.name || "Account",
+        type: a.type || "bank",
+        balance: Number(a.balance || 0),
+        currency: a.currency || p.profile?.currency || "INR",
+        institutionName: a.institution_name || null,
+        accountMask: a.account_mask || null,
+        updatedAt: a.updated_at || a.created_at || null,
+      };
+    }));
     setTx((p.transactions || []).map((t: any) => ({
       id: t.id, title: t.title || t.description || t.category || "Transaction", category: t.category || "Other", amount: Number(t.amount || 0),
       currency: t.currency || "INR", toAmount: t.to_amount == null ? undefined : Number(t.to_amount), toCurrency: t.to_currency, exchangeRate: t.exchange_rate == null ? undefined : Number(t.exchange_rate),
@@ -452,6 +485,7 @@ export function useAppEngine() {
       hydrateFromSync(payload);
       if (sub) setSubscription(sub);
       setOffline(Boolean(payload.offline));
+      if (!payload.offline) setLastSyncedAt(new Date().toISOString());
     } catch (e: any) {
       if (Number(e?.status) === 423) {
         setDeletionPending(true);
@@ -711,17 +745,31 @@ export function useAppEngine() {
   });
 
   // ---------- quick add ----------
+  const clearUndo = useCallback(() => setLastUndo(null), []);
+  const undoLastAction = () => guard(async () => {
+    if (!lastUndo) return;
+    const item = lastUndo;
+    setLastUndo(null);
+    await rest.apiDelete(item.entity, item.id);
+    await refreshCloud();
+    notify("Action undone", `${item.label} was removed and balances updated.`);
+  });
+
   const quickAdd = (input: QuickInput) => guard(async () => {
     const val = input.amount;
-    if (!input.name.trim() || !val || val <= 0) { showAlert("Check your entry", "Enter a name and an amount greater than zero."); return; }
+    if ((input.kind !== "Goal contribution" && !input.name.trim()) || !val || val <= 0) {
+      showAlert("Check your entry", "Enter a name and an amount greater than zero.");
+      return;
+    }
     const date = input.date || iso(0);
+    let createdUndo: UndoEntry | null = null;
     if (input.kind === "Expense" || input.kind === "Income" || input.kind === "Transfer") {
       if (!accounts.length) throw new Error("Add an account before recording transactions.");
       const sourceId = input.accountId || accounts[0].id;
       const dest = input.kind === "Transfer" ? accounts.find((a) => a.id === input.toAccountId) : undefined;
       if (input.kind === "Transfer" && !dest) throw new Error("A transfer needs two accounts. Add another account first.");
       const source = accounts.find((a) => a.id === sourceId);
-      await rest.apiCreate("transactions", {
+      const created: any = await rest.apiCreate("transactions", {
         account_id: sourceId, to_account_id: dest?.id || null, type: input.kind.toLowerCase(), amount: val,
         currency: source?.currency || currency,
         ...(dest ? { to_amount: dest.currency === source?.currency ? val : Number(input.toAmount || 0), exchange_rate: input.exchangeRate } : {}),
@@ -732,14 +780,16 @@ export function useAppEngine() {
         is_recurring: Boolean(input.isRecurring),
         attachment_note: (input.attachmentNote || "").trim(),
       });
-    } else if (input.kind === "Due") {
-      await rest.apiCreate("dues", {
+      if (created?.id) createdUndo = { label: input.name.trim(), entity: "transactions", id: created.id };
+    } else if (input.kind === "Due" || input.kind === "Lending") {
+      const created: any = await rest.apiCreate("dues", {
         person_name: input.name.trim(), amount: val, currency: input.currency || currency,
         paid_amount: 0, direction: input.extra === "Owed to me" ? "owed_to_me" : "i_owe",
         due_date: input.date || iso(30), note: input.note || "",
       });
+      if (created?.id) createdUndo = { label: input.name.trim(), entity: "dues", id: created.id };
     } else if (input.kind === "Bill") {
-      await rest.apiCreate("bills", {
+      const created: any = await rest.apiCreate("bills", {
         name: input.name.trim(), amount: val,
         currency: input.currency || accounts.find((a) => a.id === input.accountId)?.currency || currency,
         category: input.category || "Bills",
@@ -749,22 +799,30 @@ export function useAppEngine() {
         reminder_days: input.reminderDays ?? 3,
         status: "upcoming",
       });
+      if (created?.id) createdUndo = { label: input.name.trim(), entity: "bills", id: created.id };
+    } else if (input.kind === "Goal contribution") {
+      const targetGoal = goals.find((g) => g.id === input.goalId) || goals.find((g) => g.name.toLowerCase() === input.name.trim().toLowerCase());
+      if (!targetGoal) throw new Error("Choose an existing goal to contribute to.");
+      await rest.apiContributeGoal(targetGoal.id, val, input.note || "", date);
     } else if (input.kind === "Goal") {
-      await rest.apiCreate("goals", {
+      const created: any = await rest.apiCreate("goals", {
         name: input.name.trim(), target_amount: val, current_amount: input.savedAmount || 0,
         currency: input.currency || currency, target_date: input.date || iso(365),
         priority: (input.priority || "Important").toLowerCase(),
       });
+      if (created?.id) createdUndo = { label: input.name.trim(), entity: "goals", id: created.id };
     } else {
-      await rest.apiCreate("investments", {
+      const created: any = await rest.apiCreate("investments", {
         asset_name: input.name.trim(), type: assetDbType[input.extra] || input.extra || "other",
         invested_amount: val, current_value: input.currentValue ?? val,
         currency: input.currency || currency, purchase_date: input.date || iso(0),
       });
+      if (created?.id) createdUndo = { label: input.name.trim(), entity: "investments", id: created.id };
     }
     await refreshCloud();
     setQuickOpen(false);
-    notify(`${input.kind} added`, `${input.name.trim()} · ${val.toLocaleString("en-IN")}`);
+    setLastUndo(createdUndo);
+    notify(`${input.kind === "Due" ? "Lending" : input.kind} added`, `${(input.name || "").trim()} · ${val.toLocaleString("en-IN")}`);
   });
 
   // ---------- spend ----------
@@ -836,6 +894,18 @@ export function useAppEngine() {
     await rest.apiDelete("categories", id);
     await refreshCloud();
     notify("Category deleted", "Removed from your list.");
+  });
+  const deleteCategoryWithReassign = (id: string, oldName: string, txKind: "expense" | "income", targetCategory?: string) => guard(async () => {
+    const cleanTarget = String(targetCategory || "").trim();
+    if (cleanTarget && cleanTarget !== oldName) {
+      const matching = tx.filter((item) => item.kind === txKind && item.category === oldName);
+      for (const item of matching) {
+        await rest.apiUpdate("transactions", item.id, { category: cleanTarget });
+      }
+    }
+    await rest.apiDelete("categories", id);
+    await refreshCloud();
+    notify("Category removed", cleanTarget ? `Reassigned transactions to ${cleanTarget}.` : "Removed from your list.");
   });
 
   // ---------- connected sources ----------
@@ -1060,15 +1130,16 @@ export function useAppEngine() {
 
   return {
     cloud, profile, profileLoaded, authMode, setAuthMode, authBusy, authError, setAuthError, authErrorCode, authRetryAfter, authInfo, setAuthInfo, authEmail, setAuthEmail, deletionPending,
-    refreshCloud, syncing, confirmModal, setConfirmModal, openConfirm, showAlert,
-    tab, setTab: selectTab, subpage, backLabel: subpageHistory.current[subpageHistory.current.length - 1] || tab, setSubpage, goBack, selected, setSelected, quickOpen, setQuickOpen, quickThoughtSeed, setQuickThoughtSeed, openQuickAdd, moreOpen, setMoreOpen, toast, setToast,
+    refreshCloud, syncing, lastSyncedAt, confirmModal, setConfirmModal, openConfirm, showAlert,
+    tab, setTab: selectTab, activityView, setActivityView, planningView, setPlanningView, wealthView, setWealthView,
+    subpage, backLabel: subpageHistory.current[subpageHistory.current.length - 1] || tab, setSubpage, goBack, selected, setSelected, quickOpen, setQuickOpen, quickThoughtSeed, setQuickThoughtSeed, openQuickAdd, moreOpen, setMoreOpen, toast, setToast, lastUndo, undoLastAction, clearUndo,
     smartAlerts, unreadAlertCount, readAlertIds, markAlertRead, markAllAlertsRead,
     currency, themeName, accounts, tx, dues, duePayments, assets, invTx, goals, goalContributions, bills, billPayments, billOccurrences, remainingBillAmount, budgets, categories, monthlyIncome, monthlyIncomeCurrency,
     reconciliations, exchangeRates, importBatches, connectedSources, netWorthSnapshots, onboardingCompleted, aiAssistantEnabled, biometricLockEnabled, privacyHideBalances, setOnboardingCompleted, setPrivacyHideBalances, subscription, setSubscription, offline, balance, balanceByCurrency, convertedBalanceTotal, missingBalanceCurrencies,
     monthCurrencyTotals, convertedMonthSummary, rateFor, convertToBase, budgetProgress, budgetAlerts, spendByAccount, spent, income, catTotals, categoryCurrencySpent, owe, owed, investedTotal, portfolioValue, monthlyBills, availableSavings, dueThisWeek, dueThisWeekByCurrency, overdueBills,
     signUp, signIn, cancelAccountDeletion, resetPassword, resendVerification, logout, logoutAllDevices, deleteAccount,
     quickAdd, deleteTx, editTx, addAccount, updateAccount, reconcileAccount, removeAccount,
-    addCategory, editCategory, deleteCategory, connectSource, disconnectSource,
+    addCategory, editCategory, deleteCategory, deleteCategoryWithReassign, connectSource, disconnectSource,
     editDue, payDue, editDuePayment, deleteDuePayment, deleteDue,
     updateAsset, editAsset, deleteAsset, logInvestmentTx,
     contributeGoal, editGoal, cyclePriority, setPriority, deleteGoal,

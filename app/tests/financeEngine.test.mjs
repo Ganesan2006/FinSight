@@ -75,9 +75,10 @@ test("computeFinancialHealthScore returns 0-100 diagnostic with 5 factors and di
     baseCurrency: "INR",
   });
 
-  assert.ok(report.score >= 80 && report.score <= 100);
+  assert.equal(report.available, true);
+  assert.ok(report.score !== null && report.score >= 80 && report.score <= 100);
   assert.equal(report.factors.length, 5);
-  assert.match(report.disclaimer, /not an official credit score/i);
+  assert.match(report.disclaimer, /not an official credit bureau score/i);
 });
 
 test("computeInvestmentPerformance computes realized and unrealized PnL accurately", () => {
@@ -116,4 +117,40 @@ test("detectRecurringExpenses & detectSpendingAnomalies identify subscriptions a
   assert.equal(anomalies.length, 1);
   assert.equal(anomalies[0].category, "Food");
   assert.ok(anomalies[0].increasePct > 100);
+});
+
+test("computeNetWorth separates negative bank overdrafts from credit-card debt", () => {
+  const accounts = [
+    { id: "b1", name: "Checking Overdraft", type: "bank", balance: -3500, currency: "INR" },
+    { id: "c1", name: "Mastercard", type: "credit", balance: -12000, currency: "INR" },
+    { id: "w1", name: "Cash", type: "cash", balance: 0, currency: "INR" },
+  ];
+  const nw = computeNetWorth(accounts, [], [], [], "INR", RATE_FN, [], REF_DATE);
+  assert.equal(nw.availableCashAndBank, 0);
+  assert.equal(nw.creditCardOutstanding, 12000);
+  assert.equal(nw.accountOverdrafts, 3500);
+  assert.equal(nw.totalLiabilities, 15500);
+  assert.equal(nw.netWorth, -15500);
+  assert.equal(nw.dataCoverage.bankCount, 1);
+  assert.equal(nw.dataCoverage.creditCount, 1);
+  assert.equal(nw.dataCoverage.cashCount, 1);
+});
+
+test("computeFinancialHealthScore returns unavailable score instead of synthetic score when empty", () => {
+  const emptyReport = computeFinancialHealthScore({
+    monthlyIncome: 0,
+    monthlySpent: 0,
+    monthlyBills: 0,
+    availableCash: 0,
+    totalAssets: 0,
+    totalLiabilities: 0,
+    budgets: [],
+    goals: [],
+    baseCurrency: "INR",
+  });
+  assert.equal(emptyReport.available, false);
+  assert.equal(emptyReport.score, null);
+  assert.equal(emptyReport.grade, "Not enough data");
+  assert.equal(emptyReport.configuredFactorCount, 0);
+  assert.ok(emptyReport.factors.every((f) => f.available === false && f.score === null));
 });

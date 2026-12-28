@@ -62,7 +62,11 @@ export function NetWorthScreen({ ctx, E }: ScreenProps) {
               {maskMoney(nw.netWorth, nw.currency)}
             </Text>
           </View>
-          <Badge ctx={ctx} tone={nw.netWorth >= 0 ? "success" : "error"} label={nw.netWorth >= 0 ? "Positive Equity" : "Net Debt"} />
+          <Badge
+            ctx={ctx}
+            tone={nw.dataCoverage.accountsCount === 0 && nw.dataCoverage.investmentsCount === 0 && nw.dataCoverage.openDuesCount === 0 ? "neutral" : nw.netWorth >= 0 ? "success" : "error"}
+            label={nw.dataCoverage.accountsCount === 0 && nw.dataCoverage.investmentsCount === 0 && nw.dataCoverage.openDuesCount === 0 ? "No records" : nw.netWorth >= 0 ? "Positive Equity" : "Net Debt"}
+          />
         </View>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, marginTop: 14 }}>
           <View style={{ minWidth: 110 }}>
@@ -79,7 +83,10 @@ export function NetWorthScreen({ ctx, E }: ScreenProps) {
           </View>
         </View>
         <Text style={[ctx.s.meta, { color: ctx.T.onPrimaryContainer, marginTop: 10 }]}>
-          Available cash is kept distinct from total net worth, which also includes investments, receivables, credit card debt, and loans.
+          As of {ctx.fmtDate(nw.dataCoverage.asOfDate)} · Covers {nw.dataCoverage.bankCount} bank, {nw.dataCoverage.cashCount} cash, {nw.dataCoverage.creditCount} credit card account(s), {nw.dataCoverage.investmentsCount} holding(s), and {nw.dataCoverage.openDuesCount} open lending item(s).
+        </Text>
+        <Text style={[ctx.s.meta, { color: ctx.T.onPrimaryContainer, marginTop: 4 }]}>
+          Available cash is tracked separately from net worth (Total Assets minus Total Liabilities).
         </Text>
       </Glass>
 
@@ -149,19 +156,30 @@ export function NetWorthScreen({ ctx, E }: ScreenProps) {
               ctx={ctx}
               icon={ShieldAlert}
               title="Credit Card Outstanding"
-              sub="Unpaid credit account balances"
+              sub="Unpaid credit-card account balances"
               amount={maskMoney(nw.creditCardOutstanding, nw.currency)}
               color={nw.creditCardOutstanding > 0 ? ctx.T.error : ctx.T.link}
-              onPress={() => E.setSubpage("Accounts")}
+              onPress={() => { E.setTab("Activity"); E.setActivityView("accounts"); }}
             />
+            {nw.accountOverdrafts > 0 && (
+              <Row
+                ctx={ctx}
+                icon={ShieldAlert}
+                title="Bank & Cash Overdrafts"
+                sub="Negative non-credit account balances (distinct from credit cards)"
+                amount={maskMoney(nw.accountOverdrafts, nw.currency)}
+                color={ctx.T.error}
+                onPress={() => { E.setTab("Activity"); E.setActivityView("accounts"); }}
+              />
+            )}
             <Row
               ctx={ctx}
               icon={Camera}
-              title="Personal Loans & Borrowed Dues"
+              title="Personal Lending Payable"
               sub="Remaining unpaid IOUs you owe"
               amount={maskMoney(nw.borrowedPayables, nw.currency)}
               color={nw.borrowedPayables > 0 ? ctx.T.error : ctx.T.link}
-              onPress={() => { E.setTab("Due"); E.setSubpage(""); }}
+              onPress={() => { E.setTab("Activity"); E.setActivityView("lending"); }}
             />
           </>
         )}

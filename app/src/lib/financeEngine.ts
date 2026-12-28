@@ -277,13 +277,26 @@ export function computePeriodMetrics(
 export interface NetWorthBreakdown {
   currency: string;
   availableCashAndBank: number;
+  bankAssets: number;
+  cashAssets: number;
   investmentAssets: number;
   receivables: number;
   totalAssets: number;
   creditCardOutstanding: number;
+  accountOverdrafts: number;
   borrowedPayables: number;
   totalLiabilities: number;
   netWorth: number;
+  dataCoverage: {
+    accountsCount: number;
+    bankCount: number;
+    cashCount: number;
+    creditCount: number;
+    investmentsCount: number;
+    openDuesCount: number;
+    hasSnapshots: boolean;
+    asOfDate: string;
+  };
   assetBreakdown: Array<{ label: string; amount: number; sharePct: number }>;
   liabilityBreakdown: Array<{ label: string; amount: number; sharePct: number }>;
   history: Array<{ date: string; label: string; netWorth: number; assets: number; liabilities: number }>;
@@ -303,18 +316,25 @@ export function computeNetWorth(
   let cashAssets = 0;
   let creditOverpayment = 0;
   let creditCardOutstanding = 0;
+  let accountOverdrafts = 0;
+  let bankCount = 0;
+  let cashCount = 0;
+  let creditCount = 0;
 
   for (const acc of accounts) {
     const val = toBaseAmount(acc.balance, acc.currency, baseCurrency, rateFor);
     if (acc.type === "credit") {
+      creditCount += 1;
       if (val < 0) creditCardOutstanding += Math.abs(val);
       else creditOverpayment += val;
     } else if (acc.type === "cash") {
+      cashCount += 1;
       if (val >= 0) cashAssets += val;
-      else creditCardOutstanding += Math.abs(val);
+      else accountOverdrafts += Math.abs(val);
     } else {
+      bankCount += 1;
       if (val >= 0) bankAssets += val;
-      else creditCardOutstanding += Math.abs(val);
+      else accountOverdrafts += Math.abs(val);
     }
   }
 
@@ -328,8 +348,10 @@ export function computeNetWorth(
 
   let receivables = 0;
   let borrowedPayables = 0;
+  let openDuesCount = 0;
   for (const d of dues) {
     const rem = Math.max(0, d.amount - d.paid);
+    if (rem > 0) openDuesCount += 1;
     const val = toBaseAmount(rem, d.currency, baseCurrency, rateFor);
     if (d.direction === "owed_to_me") receivables += val;
     else borrowedPayables += val;
@@ -337,7 +359,7 @@ export function computeNetWorth(
 
   const availableCashAndBank = bankAssets + cashAssets + creditOverpayment;
   const totalAssets = availableCashAndBank + investmentAssets + receivables;
-  const totalLiabilities = creditCardOutstanding + borrowedPayables;
+  const totalLiabilities = creditCardOutstanding + accountOverdrafts + borrowedPayables;
   const netWorth = totalAssets - totalLiabilities;
 
   const rawAssets = [
@@ -353,7 +375,8 @@ export function computeNetWorth(
 
   const rawLiabilities = [
     { label: "Credit card outstanding", amount: creditCardOutstanding },
-    { label: "Personal loans & borrowed", amount: borrowedPayables },
+    { label: "Account overdrafts / negative balances", amount: accountOverdrafts },
+    { label: "Personal lending payable", amount: borrowedPayables },
   ].filter((x) => x.amount > 0);
   const liabilityBreakdown = rawLiabilities.map((x) => ({
     ...x,
@@ -399,13 +422,26 @@ export function computeNetWorth(
   return {
     currency: baseCurrency,
     availableCashAndBank,
+    bankAssets: bankAssets + creditOverpayment,
+    cashAssets,
     investmentAssets,
     receivables,
     totalAssets,
     creditCardOutstanding,
+    accountOverdrafts,
     borrowedPayables,
     totalLiabilities,
     netWorth,
+    dataCoverage: {
+      accountsCount: accounts.length,
+      bankCount,
+      cashCount,
+      creditCount,
+      investmentsCount: assets.length,
+      openDuesCount,
+      hasSnapshots: snapshots.length >= 2,
+      asOfDate: formatIso(referenceDate),
+    },
     assetBreakdown,
     liabilityBreakdown,
     history,
@@ -415,15 +451,18 @@ export function computeNetWorth(
 export interface HealthFactor {
   id: string;
   label: string;
-  score: number;
+  available: boolean;
+  score: number | null;
   maxScore: number;
   detail: string;
-  status: "strong" | "fair" | "needs_attention";
+  status: "strong" | "fair" | "needs_attention" | "unavailable";
 }
 
 export interface FinancialHealthReport {
-  score: number;
-  grade: "Excellent" | "Good" | "Fair" | "Needs Focus";
+  available: boolean;
+  score: number | null;
+  configuredFactorCount: number;
+  grade: "Excellent" | "Good" | "Fair" | "Needs Focus" | "Not enough data";
   factors: HealthFactor[];
   recommendations: string[];
   disclaimer: string;
@@ -443,119 +482,172 @@ export function computeFinancialHealthScore(input: {
   const factors: HealthFactor[] = [];
   const recommendations: string[] = [];
 
-  // 1. Savings Rate (25 pts): >= 25% = 25, 0% = 5, negative = 0
-  let savingsScore = 8;
-  let savingsDetail = "Add income records to measure savings rate";
-  if (input.monthlyIncome > 0) {
+  const hasIncome = input.monthlyIncome > 0;
+  const hasSpendOrBudgets = input.monthlySpent > 0 || input.budgets.length > 0;
+  const hasAssetsOrDebt = input.totalAssets > 0 || input.totalLiabilities > 0 || input.availableCash !== 0;
+  const hasBurnAndCash = input.availableCash > 0 || input.monthlySpent > 0 || input.monthlyBills > 0;
+  const hasGoals = input.goals.length > 0;
+
+  // 1. Savings Rate (25 pts)
+  let savingsScore: number | null = null;
+  let savingsDetail = "Add income and spending records to measure your monthly savings rate.";
+  let savingsStatus: HealthFactor["status"] = "unavailable";
+  if (hasIncome) {
     const rate = ((input.monthlyIncome - input.monthlySpent) / input.monthlyIncome) * 100;
     savingsScore = rate <= 0 ? 0 : Math.min(25, Math.round((rate / 25) * 25));
-    savingsDetail = `${Math.round(rate)}% of monthly income retained`;
+    savingsDetail = `${Math.round(rate)}% of monthly income retained (${input.monthlySpent > 0 ? "based on recorded spend" : "no monthly spend recorded yet"})`;
+    savingsStatus = savingsScore >= 18 ? "strong" : savingsScore >= 10 ? "fair" : "needs_attention";
     if (rate < 15) recommendations.push("Aim to save at least 15–20% of monthly income by trimming non-essential categories.");
   } else {
-    recommendations.push("Set your monthly take-home income in Settings to unlock accurate savings rate scoring.");
+    recommendations.push("Record monthly income transactions or set a monthly reference in Settings to calculate your savings rate.");
   }
   factors.push({
     id: "savings_rate",
     label: "Savings Rate",
+    available: savingsScore !== null,
     score: savingsScore,
     maxScore: 25,
     detail: savingsDetail,
-    status: savingsScore >= 18 ? "strong" : savingsScore >= 10 ? "fair" : "needs_attention",
+    status: savingsStatus,
   });
 
   // 2. Spending Discipline / Budget Adherence (20 pts)
-  let disciplineScore = 12;
-  let disciplineDetail = "No monthly budgets configured yet";
+  let disciplineScore: number | null = null;
+  let disciplineDetail = "Create category budgets or track monthly spending vs income to score budget discipline.";
+  let disciplineStatus: HealthFactor["status"] = "unavailable";
   if (input.budgets.length > 0) {
     const overCount = input.budgets.filter((b) => b.percent > 100).length;
     const avgRatio = input.budgets.reduce((s, b) => s + Math.min(1.5, b.percent / 100), 0) / input.budgets.length;
     disciplineScore = Math.max(0, Math.round(20 - overCount * 6 - Math.max(0, avgRatio - 0.85) * 10));
-    disciplineDetail = overCount === 0 ? `All ${input.budgets.length} budgets within limit` : `${overCount} of ${input.budgets.length} budgets exceeded`;
-    if (overCount > 0) recommendations.push(`Review the ${overCount} exceeded budget category(ies) in Spending Pace.`);
-  } else if (input.monthlyIncome > 0) {
+    disciplineDetail = overCount === 0 ? `All ${input.budgets.length} budget(s) within target limit` : `${overCount} of ${input.budgets.length} budget(s) exceeded`;
+    disciplineStatus = disciplineScore >= 15 ? "strong" : disciplineScore >= 10 ? "fair" : "needs_attention";
+    if (overCount > 0) recommendations.push(`Review the ${overCount} exceeded budget category(ies) in Planning → Budgets.`);
+  } else if (hasIncome && hasSpendOrBudgets) {
     const ratio = input.monthlySpent / input.monthlyIncome;
     disciplineScore = ratio <= 0.7 ? 18 : ratio <= 0.9 ? 13 : 5;
-    disciplineDetail = `${Math.round(ratio * 100)}% of income spent`;
-    recommendations.push("Create monthly category budgets in Spending Pace for tighter control.");
+    disciplineDetail = `${Math.round(ratio * 100)}% of income spent (estimated without category budgets)`;
+    disciplineStatus = disciplineScore >= 15 ? "strong" : disciplineScore >= 10 ? "fair" : "needs_attention";
+    recommendations.push("Create monthly category budgets in Planning for sharper tracking.");
   }
   factors.push({
     id: "spending_discipline",
     label: "Spending Discipline",
+    available: disciplineScore !== null,
     score: disciplineScore,
     maxScore: 20,
     detail: disciplineDetail,
-    status: disciplineScore >= 15 ? "strong" : disciplineScore >= 10 ? "fair" : "needs_attention",
+    status: disciplineStatus,
   });
 
   // 3. Debt Management (20 pts)
-  let debtScore = 20;
-  let debtDetail = "No outstanding liabilities recorded";
-  if (input.totalLiabilities > 0) {
-    const debtToAssets = input.totalAssets > 0 ? input.totalLiabilities / input.totalAssets : 1;
-    debtScore = debtToAssets >= 0.8 ? 4 : debtToAssets >= 0.5 ? 9 : debtToAssets >= 0.25 ? 14 : 18;
-    debtDetail = `Debt is ${Math.round(debtToAssets * 100)}% of total assets`;
-    if (debtScore < 15) recommendations.push("Prioritize paying down high-cost credit card balances and personal dues.");
+  let debtScore: number | null = null;
+  let debtDetail = "Add accounts or personal lending entries to evaluate debt-to-asset ratio.";
+  let debtStatus: HealthFactor["status"] = "unavailable";
+  if (hasAssetsOrDebt) {
+    if (input.totalLiabilities <= 0) {
+      debtScore = 20;
+      debtDetail = "No credit card debt, overdrafts, or borrowed payables recorded";
+      debtStatus = "strong";
+    } else {
+      const debtToAssets = input.totalAssets > 0 ? input.totalLiabilities / input.totalAssets : 1;
+      debtScore = debtToAssets >= 0.8 ? 4 : debtToAssets >= 0.5 ? 9 : debtToAssets >= 0.25 ? 14 : 18;
+      debtDetail = input.totalAssets > 0
+        ? `Liabilities equal ${Math.round(debtToAssets * 100)}% of recorded total assets`
+        : "Liabilities recorded while total assets are zero";
+      debtStatus = debtScore >= 16 ? "strong" : debtScore >= 10 ? "fair" : "needs_attention";
+      if (debtScore < 15) recommendations.push("Prioritize paying down credit card balances, overdrafts, and borrowed dues.");
+    }
   }
   factors.push({
     id: "debt_management",
     label: "Debt Management",
+    available: debtScore !== null,
     score: debtScore,
     maxScore: 20,
     detail: debtDetail,
-    status: debtScore >= 16 ? "strong" : debtScore >= 10 ? "fair" : "needs_attention",
+    status: debtStatus,
   });
 
-  // 4. Emergency Fund Readiness (20 pts): months of monthly burn covered by liquid cash
-  const monthlyBurn = Math.max(input.monthlySpent + input.monthlyBills, 1);
-  const monthsCovered = input.availableCash > 0 ? input.availableCash / monthlyBurn : 0;
-  const emergencyScore = input.availableCash <= 0 ? 0 : Math.min(20, Math.round((monthsCovered / 6) * 20));
-  const emergencyDetail = `${monthsCovered.toFixed(1)} months of expenses in liquid accounts (6 mo target)`;
-  if (monthsCovered < 3) {
-    recommendations.push("Build an emergency buffer covering at least 3–6 months of core expenses and bills.");
+  // 4. Emergency Fund Readiness (20 pts)
+  let emergencyScore: number | null = null;
+  let emergencyDetail = "Add liquid accounts and monthly expenses or bills to measure emergency runway.";
+  let emergencyStatus: HealthFactor["status"] = "unavailable";
+  if (hasBurnAndCash && (input.monthlySpent + input.monthlyBills > 0)) {
+    const monthlyBurn = input.monthlySpent + input.monthlyBills;
+    const monthsCovered = input.availableCash > 0 ? input.availableCash / monthlyBurn : 0;
+    emergencyScore = input.availableCash <= 0 ? 0 : Math.min(20, Math.round((monthsCovered / 6) * 20));
+    emergencyDetail = `${monthsCovered.toFixed(1)} months of monthly spend & bills covered by liquid cash (6 mo target)`;
+    emergencyStatus = emergencyScore >= 14 ? "strong" : emergencyScore >= 8 ? "fair" : "needs_attention";
+    if (monthsCovered < 3) {
+      recommendations.push("Build an emergency buffer covering 3–6 months of core expenses and recurring bills.");
+    }
+  } else if (input.availableCash > 0) {
+    emergencyDetail = "Liquid cash is recorded, waiting for monthly spending or bill figures to compute runway.";
   }
   factors.push({
     id: "emergency_fund",
     label: "Emergency Readiness",
+    available: emergencyScore !== null,
     score: emergencyScore,
     maxScore: 20,
     detail: emergencyDetail,
-    status: emergencyScore >= 14 ? "strong" : emergencyScore >= 8 ? "fair" : "needs_attention",
+    status: emergencyStatus,
   });
 
   // 5. Goal Progress (15 pts)
-  let goalScore = 7;
-  let goalDetail = "No active savings goals yet";
-  if (input.goals.length > 0) {
+  let goalScore: number | null = null;
+  let goalDetail = "Add a savings goal (such as an emergency fund) to measure target momentum.";
+  let goalStatus: HealthFactor["status"] = "unavailable";
+  if (hasGoals) {
     const avgPct = input.goals.reduce((s, g) => s + (g.target > 0 ? Math.min(1, g.saved / g.target) : 0), 0) / input.goals.length;
-    goalScore = Math.max(5, Math.min(15, Math.round(5 + avgPct * 10)));
-    goalDetail = `${Math.round(avgPct * 100)}% average progress across ${input.goals.length} goal(s)`;
-    if (avgPct < 0.25) recommendations.push("Automate or schedule regular monthly contributions toward your top priority goal.");
+    goalScore = Math.max(4, Math.min(15, Math.round(4 + avgPct * 11)));
+    goalDetail = `${Math.round(avgPct * 100)}% average funded progress across ${input.goals.length} goal(s)`;
+    goalStatus = goalScore >= 12 ? "strong" : goalScore >= 8 ? "fair" : "needs_attention";
+    if (avgPct < 0.25) recommendations.push("Schedule regular monthly contributions toward your highest-priority goal.");
   } else {
-    recommendations.push("Add an Emergency Fund or savings goal in the Goal tab to track milestones.");
+    recommendations.push("Create an Emergency Fund or planned savings goal under Planning → Goals.");
   }
   factors.push({
     id: "goal_progress",
     label: "Goal Progress",
+    available: goalScore !== null,
     score: goalScore,
     maxScore: 15,
     detail: goalDetail,
-    status: goalScore >= 12 ? "strong" : goalScore >= 8 ? "fair" : "needs_attention",
+    status: goalStatus,
   });
 
-  const score = Math.max(0, Math.min(100, factors.reduce((s, f) => s + f.score, 0)));
-  const grade: FinancialHealthReport["grade"] =
-    score >= 80 ? "Excellent" : score >= 60 ? "Good" : score >= 40 ? "Fair" : "Needs Focus";
+  const activeFactors = factors.filter((f) => f.available && f.score !== null);
+  const configuredFactorCount = activeFactors.length;
+  const available = configuredFactorCount >= 2;
+  const totalEarned = activeFactors.reduce((s, f) => s + (f.score || 0), 0);
+  const totalPossible = activeFactors.reduce((s, f) => s + f.maxScore, 0);
+  const score = available && totalPossible > 0 ? Math.max(0, Math.min(100, Math.round((totalEarned / totalPossible) * 100))) : null;
 
-  if (!recommendations.length) {
-    recommendations.push("Great financial balance! Keep maintaining your savings rate and emergency buffer.");
+  const grade: FinancialHealthReport["grade"] = !available || score === null
+    ? "Not enough data"
+    : score >= 80
+      ? "Excellent"
+      : score >= 60
+        ? "Good"
+        : score >= 40
+          ? "Fair"
+          : "Needs Focus";
+
+  if (!available) {
+    recommendations.unshift("Add at least two financial areas (accounts, income/expenses, budgets, or goals) so FinSight can compute an accurate score.");
+  } else if (!recommendations.length) {
+    recommendations.push("Well-balanced fundamentals across savings, debt discipline, and goal momentum.");
   }
 
   return {
+    available,
     score,
+    configuredFactorCount,
     grade,
     factors,
     recommendations,
-    disclaimer: "Informational wellness score derived strictly from your recorded FinSight data — not an official credit score.",
+    disclaimer: "Educational wellness indicator calculated strictly from your recorded FinSight data — not an official credit bureau score or guarantee.",
   };
 }
 

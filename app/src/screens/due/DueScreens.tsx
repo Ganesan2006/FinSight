@@ -73,13 +73,22 @@ export function DueTab({ E, ctx }: ScreenProps) {
           <View style={ctx.s.bentoCol}>
             <Section ctx={ctx} title="Owed to me" right="Add due" onPress={() => E.setSubpage("Add due")} />
             <Glass ctx={ctx} style={ctx.s.card}>
-              {openOwed.length ? openOwed.map((d) => <DueRow key={d.id} ctx={ctx} E={E} d={d} />) : <EmptyState ctx={ctx} text="Nobody owes you money right now." />}
+              {openOwed.length ? openOwed.map((d) => <DueRow key={d.id} ctx={ctx} E={E} d={d} />) : (
+                <View style={{ paddingVertical: 10 }}>
+                  <EmptyState ctx={ctx} text="No one currently owes you money. Track informal loans so repayments aren't forgotten." />
+                  <PrimaryButton ctx={ctx} label="Add lending entry" onPress={() => E.setSubpage("Add due")} />
+                </View>
+              )}
             </Glass>
           </View>
           <View style={ctx.s.bentoCol}>
             <Section ctx={ctx} title="I owe" right="Add due" onPress={() => E.setSubpage("Add due")} />
             <Glass ctx={ctx} style={ctx.s.card}>
-              {openOwe.length ? openOwe.map((d) => <DueRow key={d.id} ctx={ctx} E={E} d={d} />) : <EmptyState ctx={ctx} text="No outstanding dues where you owe money." />}
+              {openOwe.length ? openOwe.map((d) => <DueRow key={d.id} ctx={ctx} E={E} d={d} />) : (
+                <View style={{ paddingVertical: 10 }}>
+                  <EmptyState ctx={ctx} text="No open borrowed obligations recorded." />
+                </View>
+              )}
             </Glass>
           </View>
         </View>
@@ -105,8 +114,8 @@ function DueRow({ ctx, E, d }: { ctx: ScreenProps["ctx"]; E: ScreenProps["E"]; d
     <Row
       ctx={ctx}
       title={d.person}
-      sub={`${d.date ? ctx.fmtDate(d.date) : "No due date"} · ${ctx.money(d.paid, d.currency)} of ${ctx.money(d.amount, d.currency)} settled`}
-      amount={remaining > 0 ? ctx.money(remaining, d.currency) : "Settled"}
+      sub={`Original ${ctx.money(d.amount, d.currency)} · Repaid ${ctx.money(d.paid, d.currency)}${d.date ? ` · Due ${ctx.fmtDate(d.date)}` : ""}`}
+      amount={remaining > 0 ? `${ctx.money(remaining, d.currency)} left` : "Settled"}
       color={remaining === 0 ? ctx.T.link : d.direction === "i_owe" ? ctx.T.onSurface : ctx.T.link}
       icon={HandCoins}
       right={overdue ? <Badge ctx={ctx} label="Overdue" tone="error" /> : undefined}

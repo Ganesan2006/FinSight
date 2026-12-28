@@ -10,9 +10,9 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import {
-  ArrowLeftRight, BarChart3, Bell, ChevronLeft, CircleHelp, CreditCard, Eye, EyeOff, FileText, Gauge,
-  Globe, HandCoins, Landmark, Lock, Mail, Moon, Plus, Receipt, Search, Settings, ShieldCheck, Sparkles, Sun,
-  Tags, Target, TrendingUp, Wallet, X, Zap,
+  AlertTriangle, ArrowLeftRight, BarChart3, Bell, CalendarClock, ChevronLeft, CircleHelp, CreditCard, Eye, EyeOff, FileText, Gauge,
+  Globe, Home, Landmark, LayoutGrid, Lock, Mail, Moon, Plus, Search, Settings, ShieldCheck, Sparkles, Sun,
+  Tags, Target, TrendingUp, Undo2, X,
 } from "lucide-react-native";
 import { Badge, Chips, Ctx, DateField, Field, GhostButton, Glass } from "./src/components/glass/primitives";
 import { FinsightLogo } from "./src/components/ui/FinsightLogo";
@@ -25,6 +25,7 @@ import { formatAccountLabel, formatCurrency, localIsoDate } from "./src/lib/form
 import { useAppEngine, Engine, Tab } from "./src/lib/engine";
 import { scheduleTask } from "./src/lib/webScheduling";
 import { buildFrequentThoughts, loadQuickAddDraft, parseUserThought, saveQuickAddDraft } from "./src/lib/thoughtCatcher";
+import { ActivityTab, MoreTab, PlanningTab, WealthTab } from "./src/screens/hubs/HubScreens";
 import { AccountsScreen, AddTransactionScreen, CategoriesScreen, ProviderSetupScreen, SpendTab, TransactionDetailScreen, TransactionsScreen } from "./src/screens/spend/SpendScreens";
 import { DueDetailScreen, DueTab, AddDueScreen } from "./src/screens/due/DueScreens";
 import { AddInvestmentScreen, InvestTab, InvestmentDetailScreen, PortfolioBreakdownScreen } from "./src/screens/invest/InvestScreens";
@@ -80,54 +81,56 @@ class AppErrorBoundary extends React.Component<
 }
 
 const TABS = [
-  { name: "Spend", icon: Wallet },
-  { name: "Due", icon: HandCoins },
-  { name: "Invest", icon: TrendingUp },
-  { name: "Goal", icon: Target },
-  { name: "Bill", icon: Receipt },
+  { name: "Overview", icon: Home },
+  { name: "Activity", icon: ArrowLeftRight },
+  { name: "Planning", icon: CalendarClock },
+  { name: "Wealth", icon: TrendingUp },
+  { name: "More", icon: LayoutGrid },
 ] as const;
 
 const MORE_GROUPS: Array<{ heading: string; items: Array<{ key: string; title: string; desc: string; icon: any; tab: string }> }> = [
   {
-    heading: "Tools",
+    heading: "Reports & Planning",
     items: [
-      { key: "Accounts", title: "Accounts", desc: "Balances & reconciliations", icon: Landmark, tab: "Spend" },
-      { key: "Transactions", title: "Transactions", desc: "Search and filter ledger history", icon: ArrowLeftRight, tab: "Spend" },
-      { key: "Categories", title: "Categories", desc: "Spending & income tags", icon: Tags, tab: "Spend" },
-      { key: "Spending pace", title: "Spending pace", desc: "Monthly budgets & rollover", icon: Gauge, tab: "Spend" },
-      { key: "Reports", title: "Reports", desc: "Cashflow & monthly insights", icon: BarChart3, tab: "Spend" },
-      { key: "Net worth", title: "Net worth", desc: "Assets minus liabilities", icon: Landmark, tab: "Spend" },
-      { key: "Financial health", title: "Financial health", desc: "0–100 financial wellness score", icon: ShieldCheck, tab: "Spend" },
-      { key: "Exchange rates", title: "Exchange rates", desc: "Manual conversion rates", icon: Globe, tab: "Spend" },
-      { key: "Portfolio breakdown", title: "Portfolio breakdown", desc: "Allocation & net worth", icon: TrendingUp, tab: "Invest" },
-      { key: "Goal conflict analysis", title: "Goal planner", desc: "Priorities & what-if scenarios", icon: Sparkles, tab: "Goal" },
+      { key: "Reports", title: "Reports & Trends", desc: "Cash flow, categories & PDF/CSV export", icon: BarChart3, tab: "More" },
+      { key: "Spending pace", title: "Budgets & Spending pace", desc: "Monthly limits & rollover", icon: Gauge, tab: "Planning" },
+      { key: "Goal conflict analysis", title: "Goal planner", desc: "Priorities & what-if scenarios", icon: Sparkles, tab: "Planning" },
+    ],
+  },
+  {
+    heading: "Wealth & Accounts",
+    items: [
+      { key: "Net worth", title: "Net worth & debt", desc: "Assets minus liabilities", icon: Landmark, tab: "Wealth" },
+      { key: "Financial health", title: "Financial health score", desc: "0–100 financial wellness factors", icon: ShieldCheck, tab: "Wealth" },
+      { key: "Exchange rates", title: "Exchange rates", desc: "Multi-currency conversion rates", icon: Globe, tab: "More" },
     ],
   },
   {
     heading: "Workspace",
     items: [
-      { key: "Export data", title: "Import & export", desc: "JSON backup & CSV ledger", icon: FileText, tab: "" },
-      { key: "Subscription", title: "Subscription", desc: "Plans and limits", icon: CreditCard, tab: "" },
-      { key: "Settings", title: "Settings", desc: "Profile, SMS import & privacy", icon: Settings, tab: "" },
-      { key: "Help & support", title: "Help & support", desc: "FAQ & system diagnostics", icon: CircleHelp, tab: "" },
+      { key: "Export data", title: "Import, export & backup", desc: "Encrypted backup & CSV import", icon: FileText, tab: "More" },
+      { key: "Subscription", title: "Subscription", desc: "Plans and limits", icon: CreditCard, tab: "More" },
+      { key: "Settings", title: "Settings & security", desc: "Profile, SMS review & privacy", icon: Settings, tab: "More" },
+      { key: "Help & support", title: "Help & diagnostics", desc: "Guides, FAQs & server status", icon: CircleHelp, tab: "More" },
     ],
   },
 ];
 
 const DESKTOP_TOOLS_LINKS = [
-  { key: "Transactions", title: "Transactions", icon: ArrowLeftRight, tab: "Spend" },
-  { key: "Accounts", title: "Accounts", icon: Landmark, tab: "Spend" },
-  { key: "Categories", title: "Categories", icon: Tags, tab: "Spend" },
-  { key: "Spending pace", title: "Spending pace", icon: Gauge, tab: "Spend" },
-  { key: "Reports", title: "Reports", icon: BarChart3, tab: "Spend" },
-  { key: "Net worth", title: "Net worth", icon: Landmark, tab: "Spend" },
-  { key: "Financial health", title: "Financial health", icon: ShieldCheck, tab: "Spend" },
+  { key: "Transactions", title: "Transactions", icon: ArrowLeftRight, tab: "Activity" },
+  { key: "Accounts", title: "Accounts", icon: Landmark, tab: "Activity" },
+  { key: "Categories", title: "Categories", icon: Tags, tab: "Activity" },
+  { key: "Personal lending", title: "Personal lending", icon: Target, tab: "Activity" },
+  { key: "Spending pace", title: "Budgets", icon: Gauge, tab: "Planning" },
+  { key: "Reports", title: "Reports", icon: BarChart3, tab: "More" },
+  { key: "Net worth", title: "Net worth", icon: Landmark, tab: "Wealth" },
+  { key: "Financial health", title: "Financial health", icon: ShieldCheck, tab: "Wealth" },
 ];
 
 const DESKTOP_WORKSPACE_LINKS = [
-  { key: "Export data", title: "Import & export", icon: FileText, tab: "" },
-  { key: "Exchange rates", title: "Exchange rates", icon: Globe, tab: "Spend" },
-  { key: "Settings", title: "Settings", icon: Settings, tab: "" },
+  { key: "Export data", title: "Import & export", icon: FileText, tab: "More" },
+  { key: "Exchange rates", title: "Exchange rates", icon: Globe, tab: "More" },
+  { key: "Settings", title: "Settings", icon: Settings, tab: "More" },
 ];
 
 function AmbientOrbs({ ctx }: { ctx: Ctx }) {
@@ -174,7 +177,7 @@ function AppRoot() {
     return { s: makeGlassStyles(T, width, height), T, layout, money: (n: number, currency?: string) => formatCurrency(n, currency || E.currency), iso, fmtDate };
   }, [E.themeName, E.currency, width, height]);
 
-  const [mountedTabs, setMountedTabs] = useState<Tab[]>(["Spend"]);
+  const [mountedTabs, setMountedTabs] = useState<Tab[]>(["Overview"]);
 
   // Keep HTML root theme, color-scheme, and document title synchronized on web
   useEffect(() => {
@@ -207,7 +210,7 @@ function AppRoot() {
     if (Platform.OS !== "web" || !E.profileLoaded || !E.profile?.fullName) return;
     const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined;
     void scheduleTask(
-      () => { setMountedTabs(["Spend", "Due", "Invest", "Goal", "Bill"]); },
+      () => { setMountedTabs(["Overview", "Activity", "Planning", "Wealth", "More"]); },
       { priority: "background", signal: controller?.signal },
     );
     return () => controller?.abort();
@@ -221,7 +224,7 @@ function AppRoot() {
       const isInput = Boolean(target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable));
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        E.setTab("Spend");
+        E.setTab("Activity");
         E.setSubpage("Search");
         return;
       }
@@ -240,7 +243,7 @@ function AppRoot() {
       if (E.moreOpen) { E.setMoreOpen(false); return true; }
       if (E.quickOpen) { E.setQuickOpen(false); return true; }
       if (E.subpage) { E.goBack(); return true; }
-      if (E.tab !== "Spend") { E.setTab("Spend"); return true; }
+      if (E.tab !== "Overview") { E.setTab("Overview"); return true; }
       return false;
     });
     return () => subscription.remove();
@@ -258,11 +261,11 @@ function AppRoot() {
 
   const renderTabByName = (tabName: Tab) => {
     switch (tabName) {
-      case "Spend": return <SpendTab {...props} />;
-      case "Due": return <DueTab {...props} />;
-      case "Invest": return <InvestTab {...props} />;
-      case "Goal": return <GoalTab {...props} />;
-      case "Bill": return <BillTab {...props} />;
+      case "Overview": return <SpendTab {...props} />;
+      case "Activity": return <ActivityTab {...props} />;
+      case "Planning": return <PlanningTab {...props} />;
+      case "Wealth": return <WealthTab {...props} />;
+      case "More": return <MoreTab {...props} />;
     }
   };
 
@@ -274,16 +277,20 @@ function AppRoot() {
       case "Accounts": return <AccountsScreen {...props} />;
       case "Provider setup": return <ProviderSetupScreen {...props} />;
       case "Categories": return <CategoriesScreen {...props} />;
+      case "Personal lending": return <DueTab {...props} />;
       case "Add due": return <AddDueScreen {...props} />;
       case "Due detail": return <DueDetailScreen {...props} />;
+      case "Investments": return <InvestTab {...props} />;
       case "Add investment": return <AddInvestmentScreen {...props} />;
       case "Investment detail": return <InvestmentDetailScreen {...props} />;
       case "Portfolio breakdown": return <PortfolioBreakdownScreen {...props} />;
+      case "Goals": return <GoalTab {...props} />;
       case "Add goal": return <AddGoalScreen {...props} />;
       case "Goal detail": return <GoalDetailScreen {...props} />;
       case "Goal conflict analysis": return <GoalConflictScreen {...props} />;
       case "Goal priority": return <GoalPriorityScreen {...props} />;
       case "Goal scenario": return <GoalScenarioScreen {...props} />;
+      case "Bills": return <BillTab {...props} />;
       case "Add bill": return <AddBillScreen {...props} />;
       case "Edit bill": return <AddBillScreen {...props} />;
       case "Bill detail": return <BillDetailScreen {...props} />;
@@ -462,7 +469,7 @@ function AppRoot() {
                   onPress={() => E.openQuickAdd("")}
                   style={[ctx.s.save, { marginTop: 0 }]}
                 >
-                  <Zap size={17} color={PURE_WHITE} />
+                  <Plus size={17} color={PURE_WHITE} />
                   <Text style={ctx.s.saveText}>Quick Add</Text>
                 </Pressable>
               </View>
@@ -478,7 +485,7 @@ function AppRoot() {
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel="Search workspace"
-                      onPress={() => { E.setTab("Spend"); E.setSubpage("Search"); }}
+                      onPress={() => { E.setTab("Activity"); E.setSubpage("Search"); }}
                       style={{
                         flexDirection: "row",
                         alignItems: "center",
@@ -520,7 +527,7 @@ function AppRoot() {
                       <View style={{ flex: 1, minWidth: 4 }} />
                     </>
                   )}
-                  <Pressable accessibilityRole="button" accessibilityLabel="Search workspace" style={ctx.s.topButton} onPress={() => { E.setTab("Spend"); E.setSubpage("Search"); }}>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Search workspace" style={ctx.s.topButton} onPress={() => { E.setTab("Activity"); E.setSubpage("Search"); }}>
                     <Search size={18} color={ctx.T.onSurface} />
                   </Pressable>
                   {notificationBell}
@@ -561,25 +568,36 @@ function AppRoot() {
                   ) : (
                     renderTabByName(E.tab)
                   )}
-                  <View style={{ height: ctx.layout.isDesktop ? 48 : ctx.layout.isShort ? 124 : 148 }} />
+                  <View style={{ height: ctx.layout.isDesktop ? 48 : ctx.layout.isShort ? 136 : 160 }} />
                 </ScrollView>
               </WebMainTag>
 
               {!!E.toast && (
-                <View pointerEvents="none" accessibilityLiveRegion="polite" style={{ position: "absolute", bottom: ctx.layout.isDesktop ? 24 : ctx.layout.isShort ? 84 : 96, left: ctx.layout.pad, right: ctx.layout.pad, alignItems: "center" }}>
-                  <View style={{ backgroundColor: PALETTE.emeraldPrimary, borderColor: "rgba(255,255,255,0.28)", borderWidth: 1, borderRadius: 9999, paddingVertical: 11, paddingHorizontal: 18, maxWidth: 460 }}>
-                    <Text style={{ ...TYPOGRAPHY.labelSm, color: PURE_WHITE, textAlign: "center" }}>{E.toast}</Text>
+                <View pointerEvents="box-none" accessibilityLiveRegion="polite" style={{ position: "absolute", bottom: ctx.layout.isDesktop ? 24 : ctx.layout.isShort ? 84 : 96, left: ctx.layout.pad, right: ctx.layout.pad, alignItems: "center", zIndex: 10 }}>
+                  <View style={{ backgroundColor: PALETTE.emeraldPrimary, borderColor: "rgba(255,255,255,0.28)", borderWidth: 1, borderRadius: 9999, paddingVertical: 10, paddingHorizontal: 16, maxWidth: 480, flexDirection: "row", alignItems: "center", gap: 12 }}>
+                    <Text style={{ ...TYPOGRAPHY.labelSm, color: PURE_WHITE, textAlign: "center", flexShrink: 1 }}>{E.toast}</Text>
+                    {!!E.lastUndo && (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Undo ${E.lastUndo.label}`}
+                        onPress={() => void E.undoLastAction()}
+                        style={{ flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "rgba(255,255,255,0.22)", paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9999 }}
+                      >
+                        <Undo2 size={13} color={PURE_WHITE} />
+                        <Text style={{ ...TYPOGRAPHY.labelSm, color: PURE_WHITE }}>Undo</Text>
+                      </Pressable>
+                    )}
                   </View>
                 </View>
               )}
 
-              {/* Mobile/Tablet Floating Quick Add FAB + Bottom Tab Dock */}
+              {/* Mobile/Tablet Floating Add Button + Bottom Tab Dock */}
               {!ctx.layout.isDesktop && (
                 <>
                   <Pressable accessibilityRole="button" accessibilityLabel="Quick Add" style={ctx.s.fab} onPress={() => E.openQuickAdd("")}>
                     <LinearGradient colors={ctx.T.fabGrad as any} style={ctx.s.fabGrad}>
-                      <Zap size={17} color={ctx.T.fabText} />
-                      {!ctx.layout.isCompact && <Text style={ctx.s.fabText}>Quick Add</Text>}
+                      <Plus size={17} color={ctx.T.fabText} />
+                      <Text style={ctx.s.fabText}>{ctx.layout.isCompact ? "Add" : "Quick Add"}</Text>
                     </LinearGradient>
                   </Pressable>
 
@@ -777,6 +795,7 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
   const [priority, setPriority] = useState("Important");
   const [sourceId, setSourceId] = useState(E.accounts[0]?.id || "");
   const [destinationId, setDestinationId] = useState(E.accounts.find((a) => a.id !== sourceId)?.id || "");
+  const [goalId, setGoalId] = useState(E.goals[0]?.id || "");
   const [currency, setCurrency] = useState(E.currency);
   const [receivedAmount, setReceivedAmount] = useState("");
   const [date, setDate] = useState(ctx.iso());
@@ -788,6 +807,11 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
 
   const frequentThoughts = useMemo(() => buildFrequentThoughts(E.tx).slice(0, 3), [E.tx]);
   const parsedThought = useMemo(() => parseUserThought(thought, E.accounts), [thought, E.accounts]);
+  const activeGoals = useMemo(() => E.goals.filter((g) => !g.isCompleted), [E.goals]);
+  const selectedGoal = useMemo(
+    () => activeGoals.find((g) => g.id === goalId) || activeGoals[0],
+    [activeGoals, goalId],
+  );
 
   const expenseCats = useMemo(() => {
     const fromDb = E.categories.filter((c) => c.type === "expense").map((c) => c.name);
@@ -812,7 +836,7 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
       if (!active || !draft) return;
       if (draft.thought || draft.name || draft.amount) {
         setThought(draft.thought);
-        setKind(draft.kind || "Expense");
+        setKind(draft.kind === "Due" ? "Lending" : draft.kind || "Expense");
         setName(draft.name);
         setAmount(draft.amount);
         setCurrentValue(draft.currentValue);
@@ -833,6 +857,10 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
   }, [E.accounts, sourceId]);
 
   useEffect(() => {
+    if (!goalId && activeGoals[0]?.id) setGoalId(activeGoals[0].id);
+  }, [activeGoals, goalId]);
+
+  useEffect(() => {
     if (!E.quickOpen) return;
     const timer = setTimeout(() => {
       void saveQuickAddDraft({ thought, kind, name, amount, currentValue, extra, priority, currency });
@@ -844,13 +872,17 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
     setThought(text);
     const parsed = parseUserThought(text, E.accounts);
     if (!parsed) return;
-    setKind(parsed.kind);
+    setKind(parsed.kind === "Due" ? "Lending" : parsed.kind);
     if (parsed.name) setName(parsed.name);
     if (parsed.amount) setAmount(parsed.amount);
     if (parsed.extra) setExtra(parsed.extra);
     if (parsed.currency) setCurrency(parsed.currency);
     if (parsed.accountIdHint) setSourceId(parsed.accountIdHint);
     if (parsed.date) setDate(parsed.date);
+    if (parsed.kind === "Goal contribution" && parsed.goalNameHint) {
+      const hitGoal = activeGoals.find((g) => g.name.toLowerCase().includes(parsed.goalNameHint!.toLowerCase()));
+      if (hitGoal) setGoalId(hitGoal.id);
+    }
     setMerchant(parsed.merchant || "");
     setTags(parsed.tags || []);
   };
@@ -874,16 +906,19 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
   const sourceAccount = E.accounts.find((account) => account.id === sourceId);
   const destinationAccount = E.accounts.find((account) => account.id === destinationId);
   const accountBasedKind = ["Expense", "Income"].includes(kind);
-  const amountCurrency = ["Expense", "Income", "Transfer"].includes(kind) || (kind === "Bill" && sourceAccount)
-    ? sourceAccount?.currency || E.currency
-    : currency;
+  const amountCurrency = kind === "Goal contribution" && selectedGoal
+    ? selectedGoal.currency
+    : ["Expense", "Income", "Transfer"].includes(kind) || (kind === "Bill" && sourceAccount)
+      ? sourceAccount?.currency || E.currency
+      : currency;
   const accountLabel = (account: (typeof E.accounts)[number]) => formatAccountLabel(account, E.accounts);
-  const KINDS = ["Expense", "Income", "Transfer", "Due", "Bill", "Goal", "Investment"];
+  const KINDS = ["Expense", "Income", "Transfer", "Lending", "Bill", "Goal contribution", "Goal", "Investment"];
   const close = () => { E.setQuickOpen(false); };
   const save = () => {
+    const effectiveName = kind === "Goal contribution" ? (selectedGoal?.name || name) : name;
     E.quickAdd({
       kind: kind as any,
-      name,
+      name: effectiveName,
       amount: Number(amount) || 0,
       currentValue: Number(currentValue) || undefined,
       extra,
@@ -892,6 +927,7 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
       note,
       accountId: sourceId,
       toAccountId: destinationId,
+      goalId: selectedGoal?.id,
       toAmount: Number(receivedAmount) || undefined,
       exchangeRate: sourceAccount && destinationAccount && destinationAccount.currency !== sourceAccount.currency && Number(receivedAmount) > 0 ? Number(receivedAmount) / Number(amount) : undefined,
       currency: amountCurrency,
@@ -903,7 +939,8 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
   };
   const validAmount = Number.isFinite(Number(amount)) && Number(amount) > 0;
   const transferNeedsReceivedAmount = sourceAccount && destinationAccount && sourceAccount.currency !== destinationAccount.currency;
-  const canSave = Boolean(name.trim()) && validAmount
+  const canSave = validAmount
+    && (kind === "Goal contribution" ? Boolean(selectedGoal) : kind === "Transfer" ? true : Boolean(name.trim()))
     && !(accountBasedKind && !sourceAccount)
     && (kind !== "Transfer" || Boolean(sourceAccount && destinationAccount && sourceAccount.id !== destinationAccount.id
       && (!transferNeedsReceivedAmount || (Number.isFinite(Number(receivedAmount)) && Number(receivedAmount) > 0))));
@@ -913,8 +950,8 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
       <View style={{ marginBottom: 12, padding: 12, borderRadius: RADII.md, borderWidth: 1, borderColor: ctx.T.edgeStrong, backgroundColor: ctx.T.glassEmerald }}>
         <View style={[ctx.s.herotop, { marginBottom: 6 }]}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Zap size={15} color={ctx.T.link} />
-            <Text style={[ctx.s.meta, { color: ctx.T.link, fontWeight: "700" }]}>Smart entry</Text>
+            <Plus size={15} color={ctx.T.link} />
+            <Text style={[ctx.s.meta, { color: ctx.T.link, fontWeight: "700" }]}>Thought Catcher · Smart Entry</Text>
           </View>
           {(restoredDraft || thought || name || amount) ? (
             <Pressable accessibilityRole="button" onPress={clearFields}>
@@ -934,9 +971,19 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
           style={[ctx.s.input, { marginBottom: parsedThought ? 6 : 0 }]}
         />
         {!!parsedThought && (
-          <Text style={ctx.s.meta}>
-            {parsedThought.kind}{parsedThought.extra ? ` · ${parsedThought.extra}` : ""}{parsedThought.amount ? ` · ${parsedThought.currency || amountCurrency} ${parsedThought.amount}` : ""}
-          </Text>
+          <View style={{ gap: 4 }}>
+            <Text style={ctx.s.meta}>
+              Interpreted: {parsedThought.kind === "Due" ? "Lending" : parsedThought.kind}{parsedThought.extra ? ` · ${parsedThought.extra}` : ""}{parsedThought.amount ? ` · ${parsedThought.currency || amountCurrency} ${parsedThought.amount}` : ""}
+            </Text>
+            {parsedThought.confidence === "partial" && parsedThought.uncertaintyReasons?.length > 0 && (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4, padding: 8, borderRadius: RADII.sm, backgroundColor: ctx.T.surfaceContainerLow, borderWidth: 1, borderColor: ctx.T.warning }}>
+                <AlertTriangle size={14} color={ctx.T.warning} />
+                <Text style={[ctx.s.meta, { flex: 1, color: ctx.T.onSurface }]}>
+                  Review needed: {parsedThought.uncertaintyReasons.join(" ")}
+                </Text>
+              </View>
+            )}
+          </View>
         )}
         {!!frequentThoughts.length && (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
@@ -963,22 +1010,56 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
 
       <Chips ctx={ctx} options={KINDS} value={kind} onChange={(k) => { setKind(k); setExtra(""); setCurrency(E.currency); setReceivedAmount(""); }} />
 
-      <TextInput
-        accessibilityLabel="Item name or description"
-        value={name}
-        onChangeText={setName}
-        placeholder={kind === "Due" ? "Person or entity" : kind === "Bill" ? "Bill name (e.g. Rent)" : kind === "Goal" ? "Goal name" : kind === "Investment" ? "Asset name" : "Description"}
-        placeholderTextColor={ctx.T.outline}
-        style={ctx.s.input}
-      />
+      <Text style={[ctx.s.meta, { marginBottom: 4, color: ctx.T.onSurface, fontWeight: "600" }]}>Amount</Text>
       <View style={ctx.s.amountBox}>
         <Text style={{ ...TYPOGRAPHY.monoMd, color: ctx.T.link, fontWeight: "700" }}>{amountCurrency}</Text>
         <TextInput accessibilityLabel="Amount" value={amount} onChangeText={setAmount} placeholder="0" keyboardType="decimal-pad" placeholderTextColor={ctx.T.outline} style={ctx.s.amountInput} />
       </View>
 
+      {kind === "Goal contribution" ? (
+        <View style={{ marginBottom: 10 }}>
+          <Text style={[ctx.s.meta, { marginBottom: 4, fontWeight: "600" }]}>Target Goal</Text>
+          {activeGoals.length ? (
+            <>
+              <Chips
+                ctx={ctx}
+                options={activeGoals.map((g) => g.name)}
+                value={selectedGoal?.name || ""}
+                onChange={(label) => setGoalId(activeGoals.find((g) => g.name === label)?.id || "")}
+              />
+              {!!selectedGoal && (
+                <Text style={ctx.s.meta}>
+                  Saved {ctx.money(selectedGoal.saved, selectedGoal.currency)} of {ctx.money(selectedGoal.target, selectedGoal.currency)} ({ctx.money(Math.max(0, selectedGoal.target - selectedGoal.saved), selectedGoal.currency)} remaining)
+                </Text>
+              )}
+            </>
+          ) : (
+            <Pressable accessibilityRole="button" onPress={() => setKind("Goal")} style={{ paddingVertical: 6 }}>
+              <Text style={ctx.s.link}>No active goals yet. Create your first goal →</Text>
+            </Pressable>
+          )}
+        </View>
+      ) : kind !== "Transfer" ? (
+        <>
+          <Text style={[ctx.s.meta, { marginBottom: 4, color: ctx.T.onSurface, fontWeight: "600" }]}>
+            {kind === "Lending" ? "Person or entity" : kind === "Bill" ? "Bill name" : kind === "Goal" ? "Goal name" : kind === "Investment" ? "Investment / asset name" : "Description / payee"}
+          </Text>
+          <TextInput
+            accessibilityLabel={kind === "Lending" ? "Person or entity" : "Item name or description"}
+            value={name}
+            onChangeText={setName}
+            placeholder={kind === "Lending" ? "e.g. Maya" : kind === "Bill" ? "e.g. Apartment Rent" : kind === "Goal" ? "e.g. Emergency Fund" : kind === "Investment" ? "e.g. Nifty 50 Index ETF" : "e.g. Groceries at Market"}
+            placeholderTextColor={ctx.T.outline}
+            style={ctx.s.input}
+          />
+        </>
+      ) : (
+        <Field ctx={ctx} label="Transfer description (optional)" value={name} onChangeText={setName} placeholder="e.g. Card payment or savings transfer" />
+      )}
+
       {(accountBasedKind || kind === "Bill") && (
         <>
-          <Text style={[ctx.s.meta, { marginBottom: 4, fontWeight: "600" }]}>Account</Text>
+          <Text style={[ctx.s.meta, { marginBottom: 4, fontWeight: "600" }]}>{kind === "Bill" ? "Payment account (optional)" : "Account"}</Text>
           {E.accounts.length ? (
             <Chips
               ctx={ctx}
@@ -993,7 +1074,7 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
           ) : (
             <View style={{ marginBottom: 10 }}>
               <Text style={ctx.s.meta}>No account yet.</Text>
-              <Pressable accessibilityRole="button" onPress={() => { close(); E.setSubpage("Accounts"); }} style={{ paddingVertical: 6 }}>
+              <Pressable accessibilityRole="button" onPress={() => { close(); E.setTab("Activity"); E.setActivityView("accounts"); }} style={{ paddingVertical: 6 }}>
                 <Text style={ctx.s.link}>Create an account first →</Text>
               </Pressable>
             </View>
@@ -1002,25 +1083,64 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
       )}
 
       {kind === "Investment" && (
-        <TextInput accessibilityLabel="Current value" value={currentValue} onChangeText={setCurrentValue} placeholder="Current value (optional)" keyboardType="decimal-pad" placeholderTextColor={ctx.T.outline} style={ctx.s.input} />
+        <>
+          <Field ctx={ctx} label="Current manual value (optional — defaults to invested amount)" value={currentValue} onChangeText={setCurrentValue} placeholder="Current market valuation" keyboardType="decimal-pad" />
+          <Text style={[ctx.s.meta, { marginBottom: 4, fontWeight: "600" }]}>Asset class</Text>
+          <Chips ctx={ctx} options={["Mutual fund", "Stocks", "ETF", "Gold", "FD"]} value={extra || "Mutual fund"} onChange={setExtra} />
+        </>
       )}
-      {kind === "Due" && <Chips ctx={ctx} options={["I owe", "Owed to me"]} value={extra || "I owe"} onChange={setExtra} />}
-      {kind === "Expense" && <Chips ctx={ctx} options={expenseCats} value={extra} onChange={setExtra} />}
-      {kind === "Income" && <Chips ctx={ctx} options={incomeCats} value={extra} onChange={setExtra} />}
-      {kind === "Bill" && <Chips ctx={ctx} options={["Weekly", "Monthly", "Quarterly", "Yearly"]} value={extra || "Monthly"} onChange={setExtra} />}
-      {kind === "Investment" && <Chips ctx={ctx} options={["Mutual fund", "Stocks", "Gold", "FD"]} value={extra || "Mutual fund"} onChange={setExtra} />}
-      {kind === "Goal" && <Chips ctx={ctx} options={["Essential", "Important", "Flexible"]} value={priority} onChange={setPriority} />}
+      {kind === "Lending" && (
+        <>
+          <Text style={[ctx.s.meta, { marginBottom: 4, fontWeight: "600" }]}>Direction</Text>
+          <Chips ctx={ctx} options={["I owe", "Owed to me"]} value={extra || "I owe"} onChange={setExtra} />
+        </>
+      )}
+      {kind === "Expense" && (
+        <>
+          <Text style={[ctx.s.meta, { marginBottom: 4, fontWeight: "600" }]}>Category</Text>
+          <Chips ctx={ctx} options={expenseCats} value={extra} onChange={setExtra} />
+        </>
+      )}
+      {kind === "Income" && (
+        <>
+          <Text style={[ctx.s.meta, { marginBottom: 4, fontWeight: "600" }]}>Category</Text>
+          <Chips ctx={ctx} options={incomeCats} value={extra} onChange={setExtra} />
+        </>
+      )}
+      {kind === "Bill" && (
+        <>
+          <Text style={[ctx.s.meta, { marginBottom: 4, fontWeight: "600" }]}>Recurrence</Text>
+          <Chips ctx={ctx} options={["Weekly", "Monthly", "Quarterly", "Yearly"]} value={extra || "Monthly"} onChange={setExtra} />
+        </>
+      )}
+      {kind === "Goal" && (
+        <>
+          <Text style={[ctx.s.meta, { marginBottom: 4, fontWeight: "600" }]}>Goal priority</Text>
+          <Chips ctx={ctx} options={["Essential", "Important", "Flexible"]} value={priority} onChange={setPriority} />
+        </>
+      )}
 
       {kind === "Transfer" && (
         <>
-          <Text style={[ctx.s.meta, { fontWeight: "600" }]}>From account</Text>
-          <Chips ctx={ctx} options={E.accounts.map(accountLabel)} value={sourceAccount ? accountLabel(sourceAccount) : ""} onChange={(label) => { const id = E.accounts.find((a) => accountLabel(a) === label)?.id || ""; setSourceId(id); if (destinationId === id) setDestinationId(E.accounts.find((a) => a.id !== id)?.id || ""); }} />
-          <Text style={[ctx.s.meta, { fontWeight: "600" }]}>To account</Text>
-          <Chips ctx={ctx} options={E.accounts.filter((a) => a.id !== sourceId).map(accountLabel)} value={destinationAccount ? accountLabel(destinationAccount) : ""} onChange={(label) => setDestinationId(E.accounts.find((a) => a.id !== sourceId && accountLabel(a) === label)?.id || "")} />
-          {sourceAccount && destinationAccount && sourceAccount.currency !== destinationAccount.currency && (
+          {E.accounts.length < 2 ? (
+            <View style={{ marginBottom: 10 }}>
+              <Text style={[ctx.s.meta, { color: ctx.T.warning }]}>Transfers require two different accounts.</Text>
+              <Pressable accessibilityRole="button" onPress={() => { close(); E.setTab("Activity"); E.setActivityView("accounts"); }} style={{ paddingVertical: 6 }}>
+                <Text style={ctx.s.link}>Add another account →</Text>
+              </Pressable>
+            </View>
+          ) : (
             <>
-              <View style={ctx.s.amountBox}><Text style={{ ...TYPOGRAPHY.monoMd, color: ctx.T.link, fontWeight: "700" }}>{destinationAccount.currency}</Text><TextInput value={receivedAmount} onChangeText={setReceivedAmount} placeholder="Amount received" keyboardType="decimal-pad" placeholderTextColor={ctx.T.outline} style={ctx.s.amountInput} /></View>
-              {!!Number(receivedAmount) && !!Number(amount) && <Text style={ctx.s.meta}>Rate: 1 {sourceAccount.currency} = {(Number(receivedAmount) / Number(amount)).toFixed(6)} {destinationAccount.currency}</Text>}
+              <Text style={[ctx.s.meta, { fontWeight: "600" }]}>From account</Text>
+              <Chips ctx={ctx} options={E.accounts.map(accountLabel)} value={sourceAccount ? accountLabel(sourceAccount) : ""} onChange={(label) => { const id = E.accounts.find((a) => accountLabel(a) === label)?.id || ""; setSourceId(id); if (destinationId === id) setDestinationId(E.accounts.find((a) => a.id !== id)?.id || ""); }} />
+              <Text style={[ctx.s.meta, { fontWeight: "600" }]}>To account</Text>
+              <Chips ctx={ctx} options={E.accounts.filter((a) => a.id !== sourceId).map(accountLabel)} value={destinationAccount ? accountLabel(destinationAccount) : ""} onChange={(label) => setDestinationId(E.accounts.find((a) => a.id !== sourceId && accountLabel(a) === label)?.id || "")} />
+              {sourceAccount && destinationAccount && sourceAccount.currency !== destinationAccount.currency && (
+                <>
+                  <View style={ctx.s.amountBox}><Text style={{ ...TYPOGRAPHY.monoMd, color: ctx.T.link, fontWeight: "700" }}>{destinationAccount.currency}</Text><TextInput value={receivedAmount} onChangeText={setReceivedAmount} placeholder="Amount received" keyboardType="decimal-pad" placeholderTextColor={ctx.T.outline} style={ctx.s.amountInput} /></View>
+                  {!!Number(receivedAmount) && !!Number(amount) && <Text style={ctx.s.meta}>Rate: 1 {sourceAccount.currency} = {(Number(receivedAmount) / Number(amount)).toFixed(6)} {destinationAccount.currency}</Text>}
+                </>
+              )}
             </>
           )}
         </>
@@ -1028,7 +1148,11 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
 
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginVertical: 4 }}>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: moreOpen }} onPress={() => setMoreOpen((v) => !v)} style={{ paddingVertical: 6 }}>
-          <Text style={ctx.s.link}>{moreOpen ? "Hide date & note" : `Date (${ctx.fmtDate(date)}) & note`}</Text>
+          <Text style={ctx.s.link}>
+            {moreOpen
+              ? "Hide extra details"
+              : `${kind === "Lending" || kind === "Bill" ? "Due date" : kind === "Goal" ? "Target date" : "Date"} (${ctx.fmtDate(date)}) & details`}
+          </Text>
         </Pressable>
         {(kind === "Expense" || kind === "Income" || kind === "Transfer") && (
           <Pressable accessibilityRole="button" onPress={() => { E.setQuickOpen(false); E.setSubpage("Add transaction"); }} style={{ paddingVertical: 6 }}>
@@ -1039,8 +1163,11 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
 
       {moreOpen && (
         <View style={{ marginTop: 4 }}>
-          <DateField ctx={ctx} label="Date" value={date} onChangeText={setDate} />
-          {!accountBasedKind && kind !== "Transfer" && (
+          <DateField ctx={ctx} label={kind === "Lending" || kind === "Bill" ? "Due date" : kind === "Goal" ? "Target date" : "Date"} value={date} onChangeText={setDate} />
+          {(kind === "Expense" || kind === "Income") && (
+            <Field ctx={ctx} label="Merchant / payee (optional)" value={merchant} onChangeText={setMerchant} placeholder="e.g. Swiggy, Amazon" />
+          )}
+          {!accountBasedKind && kind !== "Transfer" && kind !== "Goal contribution" && (
             <Field
               ctx={ctx}
               label="Currency (ISO)"
@@ -1050,7 +1177,7 @@ function QuickAddSheet({ E, ctx }: { E: Engine; ctx: Ctx }) {
               placeholder="INR"
             />
           )}
-          <Field ctx={ctx} label="Note (optional)" value={note} onChangeText={setNote} placeholder="Add a brief note" />
+          <Field ctx={ctx} label={kind === "Lending" ? "Settlement / agreement note" : "Note (optional)"} value={note} onChangeText={setNote} placeholder="Add a brief note" />
         </View>
       )}
 

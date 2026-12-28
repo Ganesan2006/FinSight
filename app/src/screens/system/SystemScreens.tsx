@@ -1353,17 +1353,34 @@ export function BudgetsScreen({ E, ctx }: ScreenProps) {
           const available = budget.amount + budget.carry_in;
           const remaining = available - budget.spent;
           const percent = available > 0 ? (budget.spent / available) * 100 : 0;
+          const todayDate = new Date();
+          const daysInMonth = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
+          const isCurrentPeriod = period.slice(0, 7) === `${todayDate.getFullYear()}-${String(todayDate.getMonth() + 1).padStart(2, "0")}`;
+          const elapsedDays = isCurrentPeriod ? Math.max(1, todayDate.getDate()) : daysInMonth;
+          const dailyRate = budget.spent / elapsedDays;
+          const projectedMonthSpend = dailyRate * daysInMonth;
+          const overspendRisk = isCurrentPeriod && remaining >= 0 && projectedMonthSpend > available * 1.05;
+          const statusLabel = remaining < 0
+            ? "Over limit"
+            : overspendRisk
+              ? `${Math.round(percent)}% · Pace alert`
+              : percent >= 80
+                ? `${Math.round(percent)}% · Near limit`
+                : `${Math.round(percent)}% · On pace`;
           return (
             <View key={budget.id} style={ctx.s.cat}>
               <Pressable accessibilityRole="button" onPress={() => setDrillBudgetId(budget.id)}>
                 <View style={ctx.s.herotop}>
                   <Text style={ctx.s.title}>{budget.category}</Text>
-                  <Badge ctx={ctx} label={`${Math.round(percent)}%${percent >= 80 ? " · Alert" : ""}`} tone={remaining < 0 ? "error" : percent >= 80 ? "warning" : "primary"} />
+                  <Badge ctx={ctx} label={statusLabel} tone={remaining < 0 ? "error" : (percent >= 80 || overspendRisk) ? "warning" : "primary"} />
                 </View>
                 <Bar ctx={ctx} value={percent} color={remaining >= 0 ? ctx.T.primary : ctx.T.error} />
-                <View style={[ctx.s.herotop, { marginTop: 6 }]}>
-                  <Text style={[ctx.s.meta, { fontFamily: FONT_FAMILY.mono }]}>
-                    {ctx.money(budget.spent, budget.currency)} / {ctx.money(available, budget.currency)} · {budget.rollover_enabled ? "rollover" : "no rollover"}
+                <Text style={[ctx.s.meta, { marginTop: 6, fontFamily: FONT_FAMILY.mono }]}>
+                  Used {ctx.money(budget.spent, budget.currency)} · {remaining >= 0 ? `Left ${ctx.money(remaining, budget.currency)}` : `Over by ${ctx.money(Math.abs(remaining), budget.currency)}`} · Limit {ctx.money(available, budget.currency)}
+                </Text>
+                <View style={[ctx.s.herotop, { marginTop: 4 }]}>
+                  <Text style={ctx.s.meta}>
+                    Rate {ctx.money(Math.round(dailyRate), budget.currency)}/day{overspendRisk ? ` · At this pace ~${ctx.money(Math.round(projectedMonthSpend), budget.currency)}/mo` : ` · ${budget.rollover_enabled ? "Rollover on" : "No rollover"}`}
                   </Text>
                   <Text style={ctx.s.link}>Drill down</Text>
                 </View>
@@ -1460,8 +1477,8 @@ export function HelpScreen({ E, ctx }: ScreenProps) {
       </View>
 
       <Section ctx={ctx} title="Common questions" />
-      <Accordion ctx={ctx} title="Due vs Bill — what is the difference?" defaultOpen>
-        <Text style={[ctx.s.meta, { lineHeight: 19 }]}>Due tracks one-off lending between people (both directions, partial settlements). Bill tracks scheduled recurring obligations (rent, utilities, subscriptions) with cycle history.</Text>
+      <Accordion ctx={ctx} title="Lending vs Recurring Bills — how are they separated?" defaultOpen>
+        <Text style={[ctx.s.meta, { lineHeight: 19 }]}>Personal Lending (Activity → Lending) tracks one-off IOUs in both directions with settlement history. Bills (Planning → Bills) tracks recurring rent, utilities, and subscriptions with cycle reminders.</Text>
       </Accordion>
       <Accordion ctx={ctx} title="How does Thought Catcher parse entries?">
         <Text style={[ctx.s.meta, { lineHeight: 19 }]}>It extracts amount, currency, merchant, and entry kind locally on-device and saves your draft automatically until you tap Save.</Text>

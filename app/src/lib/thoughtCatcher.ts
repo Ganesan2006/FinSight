@@ -12,7 +12,9 @@ export interface ParsedThought {
   date?: string;
   tags?: string[];
   accountIdHint?: string;
+  goalNameHint?: string;
   confidence: "high" | "partial";
+  uncertaintyReasons: string[];
 }
 
 export interface QuickAddDraft {
@@ -130,21 +132,29 @@ export function parseUserThought(
   // Detect kind & extra
   let kind: Kind = "Expense";
   let extra = "";
+  let goalNameHint: string | undefined;
 
   if (/\b(owes me|owed to me)\b/.test(lower)) {
-    kind = "Due";
+    kind = "Lending";
     extra = "Owed to me";
   } else if (/\b(i owe|owe|borrowed|lent)\b/.test(lower)) {
-    kind = "Due";
+    kind = "Lending";
     extra = /\blent\b/.test(lower) ? "Owed to me" : "I owe";
   } else if (/\b(transfer|moved to|sent to self)\b/.test(lower)) {
     kind = "Transfer";
+  } else if (/\b(contribute|top ?up|add to goal)\b/.test(lower) && /\bgoal|fund\b/.test(lower)) {
+    kind = "Goal contribution";
+    goalNameHint = working
+      .replace(/\b(contribute|top ?up|add|to|goal|for)\b/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
   } else if (/\b(goal|save for|target)\b/.test(lower)) {
     kind = "Goal";
   } else if (/\b(invest|sip|mutual fund|stocks?|gold|fd|etf)\b/.test(lower)) {
     kind = "Investment";
     if (/\bmutual fund|sip\b/.test(lower)) extra = "Mutual fund";
-    else if (/\bstocks?|etf\b/.test(lower)) extra = "Stocks";
+    else if (/\betf\b/.test(lower)) extra = "ETF";
+    else if (/\bstocks?\b/.test(lower)) extra = "Stocks";
     else if (/\bgold\b/.test(lower)) extra = "Gold";
     else if (/\bfd\b/.test(lower)) extra = "FD";
   } else if (/\b(weekly|monthly|quarterly|yearly|subscription|rent|bill)\b/.test(lower)) {
@@ -169,13 +179,23 @@ export function parseUserThought(
 
   // Clean filler phrases for a crisp title
   const cleanedName = working
-    .replace(/\b(paid for|paid|spent on|spent|bought|received|earned|owes me|owed to me|i owe|owe|borrowed|lent|bill|goal|save for|invest in|invest|transfer|weekly|monthly|quarterly|yearly|using|via|account|bank|card|for|on|at|to|from)\b/gi, " ")
+    .replace(/\b(paid for|paid|spent on|spent|bought|received|earned|owes me|owed to me|i owe|owe|borrowed|lent|bill|goal|contribute|save for|invest in|invest|transfer|weekly|monthly|quarterly|yearly|using|via|account|bank|card|for|on|at|to|from)\b/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
 
   const finalName = cleanedName
     ? cleanedName.charAt(0).toUpperCase() + cleanedName.slice(1)
     : working.replace(/\s+/g, " ").trim();
+
+  const uncertaintyReasons: string[] = [];
+  if (!amount) uncertaintyReasons.push("Amount not detected — please enter it below.");
+  if (!finalName) uncertaintyReasons.push("Description or payee missing.");
+  if ((kind === "Expense" || kind === "Income") && !extra) {
+    uncertaintyReasons.push("Category was not recognized — confirm or pick one.");
+  }
+  if (kind === "Transfer") {
+    uncertaintyReasons.push("Confirm both From and To accounts before saving.");
+  }
 
   return {
     kind,
@@ -187,7 +207,9 @@ export function parseUserThought(
     date: detectedDate,
     tags,
     accountIdHint,
-    confidence: amount && finalName ? "high" : "partial",
+    goalNameHint,
+    confidence: uncertaintyReasons.length === 0 ? "high" : "partial",
+    uncertaintyReasons,
   };
 }
 

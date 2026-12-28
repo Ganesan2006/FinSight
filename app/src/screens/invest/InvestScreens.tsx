@@ -144,7 +144,12 @@ export function InvestTab({ E, ctx }: ScreenProps) {
                 />
               );
             })}
-            {!E.assets.length && <EmptyState ctx={ctx} text="No assets tracked yet." />}
+            {!E.assets.length && (
+              <View style={{ paddingVertical: 14 }}>
+                <EmptyState ctx={ctx} text="Add mutual funds, stocks, ETFs, gold, FDs, or other holdings to track invested cost vs manual valuation." />
+                <PrimaryButton ctx={ctx} label="Add first investment" onPress={() => E.setSubpage("Add investment")} />
+              </View>
+            )}
           </Glass>
         </View>
       </View>

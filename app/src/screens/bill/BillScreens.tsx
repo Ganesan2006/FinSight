@@ -132,7 +132,12 @@ export function BillTab({ E, ctx }: ScreenProps) {
                   </View>
                 </View>
               );
-            }) : <EmptyState ctx={ctx} text="No recurring bills yet." />}
+            }) : (
+              <View style={{ paddingVertical: 14 }}>
+                <EmptyState ctx={ctx} text="Track rent, electricity, subscriptions, and EMIs with payment reminders and cycle history." />
+                <PrimaryButton ctx={ctx} label="Add recurring bill" onPress={() => E.setSubpage("Add bill")} />
+              </View>
+            )}
           </Glass>
         </View>
       </View>

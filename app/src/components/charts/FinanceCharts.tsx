@@ -48,10 +48,16 @@ export function CashflowTrendChart({
     <View onLayout={(e) => { const w = Math.floor(e.nativeEvent.layout.width); if (w > 80) setWidth(w); }}>
       {!!activePoint && (
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 8 }}>
-          <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onSurface }}>{activePoint.label}</Text>
-          <View style={{ flexDirection: "row", gap: 12 }}>
-            <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.link }}>In: {ctx.money(activePoint.income)}</Text>
-            <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.error }}>Out: {ctx.money(activePoint.expense)}</Text>
+          <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onSurface }}>Selected: {activePoint.label}</Text>
+          <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+              <View style={{ width: 9, height: 9, borderRadius: 2, backgroundColor: EMERALD }} />
+              <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.link }}>Income: {ctx.money(activePoint.income)}</Text>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+              <View style={{ width: 9, height: 9, borderRadius: 2, backgroundColor: ctx.T.error }} />
+              <Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.error }}>Expense: {ctx.money(activePoint.expense)}</Text>
+            </View>
           </View>
         </View>
       )}
@@ -91,21 +97,22 @@ export function CashflowTrendChart({
           );
         })}
       </Svg>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: -18 }}>
+      <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: -14 }}>
         {safeData.map((item, idx) => {
           const active = selectedIdx === idx;
           return (
             <Pressable
               key={item.key}
               accessibilityRole="button"
-              accessibilityLabel={`Inspect ${item.label}`}
+              accessibilityLabel={`Inspect ${item.label}: Income ${ctx.money(item.income)}, Expense ${ctx.money(item.expense)}`}
+              accessibilityState={{ selected: active }}
               onPress={() => setSelectedIdx(idx)}
-              style={{ flex: 1, alignItems: "center", paddingVertical: 4 }}
+              style={{ flex: 1, alignItems: "center", justifyContent: "center", minHeight: 32, paddingVertical: 4 }}
             >
               <Text
                 numberOfLines={1}
                 style={{
-                  fontSize: 10,
+                  fontSize: 11,
                   fontWeight: active ? "700" : "500",
                   color: active ? ctx.T.link : ctx.T.muted,
                 }}
@@ -204,10 +211,12 @@ export function NetWorthLineChart({
             <Pressable
               key={p.date + idx}
               accessibilityRole="button"
+              accessibilityLabel={`Inspect snapshot ${ctx.fmtDate(p.date)}: Net Worth ${ctx.money(p.netWorth)}`}
+              accessibilityState={{ selected: idx === activeIdx }}
               onPress={() => setActiveIdx(idx)}
-              style={{ paddingHorizontal: 4, paddingVertical: 2 }}
+              style={{ minHeight: 28, paddingHorizontal: 6, paddingVertical: 4, justifyContent: "center" }}
             >
-              <Text style={{ fontSize: 10, color: idx === activeIdx ? ctx.T.link : ctx.T.muted, fontWeight: idx === activeIdx ? "700" : "500" }}>
+              <Text style={{ fontSize: 11, color: idx === activeIdx ? ctx.T.link : ctx.T.muted, fontWeight: idx === activeIdx ? "700" : "500" }}>
                 {p.date.slice(5)}
               </Text>
             </Pressable>

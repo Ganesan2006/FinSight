@@ -94,8 +94,8 @@ export function GoalTab({ E, ctx }: ScreenProps) {
       })}
       {!currencies.length && (
         <Glass ctx={ctx} style={[ctx.s.card, { marginTop: 12 }]}>
-          <EmptyState ctx={ctx} text="Add a goal in any currency to start planning." />
-          <PrimaryButton ctx={ctx} label="Add goal" onPress={() => E.setSubpage("Add goal")} />
+          <EmptyState ctx={ctx} text="Set a target amount and deadline (like an Emergency Fund or planned trip) to plan monthly contributions cleanly." />
+          <PrimaryButton ctx={ctx} label="Create first goal" onPress={() => E.setSubpage("Add goal")} />
         </Glass>
       )}
       {completedGoals.length > 0 && (
@@ -299,6 +299,7 @@ export function GoalConflictScreen({ E, ctx }: ScreenProps) {
   }, [convertedAvailable, convertedSpent, scenario.cutPercent]);
 
   const selectedGoals = E.goals.filter((g) => g.currency === activeCurrency);
+  const baselineAnalysis = useMemo(() => analyzeGoals(selectedGoals, convertedAvailable, Date.now()), [selectedGoals, convertedAvailable]);
   const analysis = useMemo(() => analyzeGoals(selectedGoals, savingsBase, Date.now(), scenario), [selectedGoals, savingsBase, scenario]);
   const savings = analysis.available;
 
@@ -307,22 +308,29 @@ export function GoalConflictScreen({ E, ctx }: ScreenProps) {
       <Header ctx={ctx} title="Goal conflict analysis" sub="Detects funding collisions across your monthly savings capacity." />
       {goalCurrencies.length > 1 && <Chips ctx={ctx} options={goalCurrencies} value={activeCurrency} onChange={setActiveCurrency} />}
 
-      <Glass ctx={ctx} tone={analysis.onTrack ? "primaryContainer" : "errorContainer"} style={{ marginBottom: 12 }}>
-        <View style={ctx.s.herotop}>
-          <View>
-            <Text style={[ctx.s.meta, { color: analysis.onTrack ? ctx.T.onPrimaryContainer : ctx.T.onErrorContainer }]}>
-              {analysis.onTrack ? "Fully funded" : "Monthly shortfall detected"} ({activeCurrency})
-            </Text>
-            <Text style={[ctx.s.statBig, { color: analysis.onTrack ? ctx.T.onPrimaryContainer : ctx.T.onErrorContainer }]}>
-              {analysis.onTrack ? `${ctx.money(savings, activeCurrency)}/mo` : `−${ctx.money(Math.round(analysis.shortfall), activeCurrency)}/mo`}
-            </Text>
+      {selectedGoals.length === 0 ? (
+        <Glass ctx={ctx} style={{ marginBottom: 14 }}>
+          <EmptyState ctx={ctx} text={`No ${activeCurrency} goals created yet. Add at least two goals to compare priorities and resolve funding collisions.`} />
+          <PrimaryButton ctx={ctx} label="Create first goal" onPress={() => E.setSubpage("Add goal")} />
+        </Glass>
+      ) : (
+        <Glass ctx={ctx} tone={analysis.onTrack ? "primaryContainer" : "errorContainer"} style={{ marginBottom: 12 }}>
+          <View style={ctx.s.herotop}>
+            <View>
+              <Text style={[ctx.s.meta, { color: analysis.onTrack ? ctx.T.onPrimaryContainer : ctx.T.onErrorContainer }]}>
+                {analysis.onTrack ? "Fully funded" : "Monthly shortfall detected"} ({activeCurrency})
+              </Text>
+              <Text style={[ctx.s.statBig, { color: analysis.onTrack ? ctx.T.onPrimaryContainer : ctx.T.onErrorContainer }]}>
+                {analysis.onTrack ? `${ctx.money(savings, activeCurrency)}/mo` : `−${ctx.money(Math.round(analysis.shortfall), activeCurrency)}/mo`}
+              </Text>
+            </View>
+            <Badge ctx={ctx} label={analysis.onTrack ? "On track" : "Conflict"} tone={analysis.onTrack ? "primary" : "error"} />
           </View>
-          <Badge ctx={ctx} label={analysis.onTrack ? "On track" : "Conflict"} tone={analysis.onTrack ? "primary" : "error"} />
-        </View>
-        <Text style={[ctx.s.meta, { marginTop: 8, color: analysis.onTrack ? ctx.T.onPrimaryContainer : ctx.T.onErrorContainer }]}>
-          Total required: {ctx.money(Math.round(analysis.totalRequired), activeCurrency)}/mo · Capacity: {ctx.money(Math.round(savings), activeCurrency)}/mo
-        </Text>
-      </Glass>
+          <Text style={[ctx.s.meta, { marginTop: 8, color: analysis.onTrack ? ctx.T.onPrimaryContainer : ctx.T.onErrorContainer }]}>
+            Total required: {ctx.money(Math.round(analysis.totalRequired), activeCurrency)}/mo · Capacity: {ctx.money(Math.round(savings), activeCurrency)}/mo
+          </Text>
+        </Glass>
+      )}
 
       <Section ctx={ctx} title="Conflicting goals" right={`${analysis.conflicts.length}`} />
       <Glass ctx={ctx} style={ctx.s.card}>
@@ -367,9 +375,15 @@ export function GoalConflictScreen({ E, ctx }: ScreenProps) {
           <Pressable style={[ctx.s.kindTile, ctx.s.kindActive]} onPress={() => { E.setSelected({ conflictCurrency: activeCurrency }); E.setSubpage("Goal scenario"); }}><Text style={{ ...TYPOGRAPHY.labelSm, color: ctx.T.onPrimary }}>Full editor</Text></Pressable>
         </View>
         {!!Object.keys(scenario).length && (
-          <Text style={[ctx.s.help, { marginTop: 10 }]}>
-            With this scenario {analysis.onTrack ? "all goals are funded." : `you are still ${ctx.money(Math.round(analysis.shortfall), activeCurrency)}/mo short.`}
-          </Text>
+          <View style={{ marginTop: 10, padding: 10, borderRadius: 12, backgroundColor: ctx.T.surfaceContainerLow, borderWidth: 1, borderColor: ctx.T.outlineVariant, gap: 4 }}>
+            <Text style={ctx.s.title}>Before vs Preview Comparison (not saved yet)</Text>
+            <Text style={ctx.s.meta}>
+              Current shortfall: {ctx.money(Math.round(baselineAnalysis.shortfall), activeCurrency)}/mo → Scenario shortfall: {ctx.money(Math.round(analysis.shortfall), activeCurrency)}/mo
+            </Text>
+            <Text style={ctx.s.meta}>
+              Available savings capacity: {ctx.money(Math.round(baselineAnalysis.available), activeCurrency)} → {ctx.money(Math.round(analysis.available), activeCurrency)}/mo
+            </Text>
+          </View>
         )}
       </Glass>
     </>

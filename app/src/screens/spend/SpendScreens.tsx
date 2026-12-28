@@ -5,8 +5,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Image, Pressable, Text, TextInput, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import {
-  AlertTriangle, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, CheckCircle2, ChevronRight,
-  CreditCard, Landmark, Pencil, Plus, Search, ShieldCheck, SlidersHorizontal, Sparkles, Tags, Trash2, Wallet, Zap,
+  AlertTriangle, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Bell, CheckCircle2, ChevronRight,
+  CreditCard, Landmark, Pencil, Plus, Search, ShieldCheck, SlidersHorizontal, Sparkles, Tags, Trash2, Wallet,
 } from "lucide-react-native";
 import { ScreenProps } from "../types";
 import {
@@ -103,37 +103,38 @@ export function SpendTab({ E, ctx }: ScreenProps) {
   const periodIncome = timeframe === "month" ? E.income : period.income;
   const periodSpent = timeframe === "month" ? E.spent : period.spent;
   const savingsPct = periodIncome > 0 ? Math.round((netFlow / periodIncome) * 100) : 0;
-  const activeGoalCount = E.goals.filter((g) => !g.isCompleted).length;
+  const activeGoalsList = E.goals.filter((g) => !g.isCompleted && g.saved < g.target);
   const totalGoalSaved = E.goals.reduce((s, g) => s + g.saved, 0);
   const totalGoalTarget = E.goals.reduce((s, g) => s + Math.max(0, g.target), 0);
   const goalPct = totalGoalTarget > 0 ? Math.round((totalGoalSaved / totalGoalTarget) * 100) : 0;
+  const unpaidUpcomingBills = E.bills.filter((b) => b.status.toLowerCase() !== "paid");
   const timeframeLabel: Record<TimeframeKey, string> = {
-    day: "TODAY",
-    week: "THIS WEEK",
-    month: monthName.toUpperCase(),
-    quarter: "THIS QUARTER",
-    year: "THIS YEAR",
-    custom: "RANGE",
+    day: "Today",
+    week: "Last 7 Days",
+    month: monthName,
+    quarter: "This Quarter",
+    year: "This Year",
+    custom: "Selected Range",
   };
 
   const thoughtCard = (
     <Glass ctx={ctx} tone="low" style={{ marginBottom: 14 }}>
       <View style={[ctx.s.herotop, { marginBottom: 8 }]}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Zap size={16} color={ctx.T.link} />
-          <Text style={ctx.s.title}>Thought Catcher</Text>
+          <Plus size={16} color={ctx.T.link} />
+          <Text style={ctx.s.title}>Quick Add · Thought Catcher</Text>
         </View>
         <Pressable accessibilityRole="button" onPress={() => E.openQuickAdd("")}>
-          <Text style={ctx.s.link}>{ctx.layout.isDesktop ? "Alt+N · Open full" : "Open full"}</Text>
+          <Text style={ctx.s.link}>{ctx.layout.isDesktop ? "Alt+N · Open form" : "Open form →"}</Text>
         </Pressable>
       </View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Open Thought Catcher to capture a transaction, due, bill, goal, or investment"
+        accessibilityLabel="Open Quick Add to record an expense, income, transfer, lending, bill, goal contribution, or investment"
         onPress={() => E.openQuickAdd("")}
         style={[ctx.s.input, { marginBottom: frequentThoughts.length ? 8 : 0, justifyContent: "center" }]}
       >
-        <Text style={ctx.s.meta}>Type &ldquo;Lunch 320 from HDFC&rdquo; or &ldquo;Maya owes me 1500&rdquo;…</Text>
+        <Text style={ctx.s.meta}>Try &ldquo;Coffee 180&rdquo;, &ldquo;Maya owes me 1500&rdquo;, or &ldquo;Rent 18000 monthly&rdquo;…</Text>
       </Pressable>
       {!!frequentThoughts.length && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
@@ -161,14 +162,14 @@ export function SpendTab({ E, ctx }: ScreenProps) {
 
   const onboardingCard = E.accounts.length === 0 && (
     <Glass ctx={ctx} tone="primaryContainer" style={{ marginBottom: 14 }}>
-      <Text style={[ctx.s.title, { color: ctx.T.onPrimaryContainer }]}>Set up your first account</Text>
+      <Text style={[ctx.s.title, { color: ctx.T.onPrimaryContainer }]}>Add your first account to unlock live balances</Text>
       <Text style={[ctx.s.meta, { color: ctx.T.onPrimaryContainer, marginTop: 4, lineHeight: 19 }]}>
-        Add a bank, card, or cash account with its starting balance to begin tracking spending and cashflow.
+        Add a bank account, cash wallet, or credit card to track available balance, transactions, and net worth accurately.
       </Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
         <Pressable
           accessibilityRole="button"
-          onPress={() => E.setSubpage("Accounts")}
+          onPress={() => { E.setTab("Activity"); E.setActivityView("accounts"); }}
           style={[ctx.s.save, { marginTop: 0, flex: 1, minWidth: 140 }]}
         >
           <Text style={ctx.s.saveText}>Add first account</Text>
@@ -187,14 +188,14 @@ export function SpendTab({ E, ctx }: ScreenProps) {
   const balanceHero = (
     <LinearGradient colors={ctx.T.heroGrad} style={ctx.s.hero}>
       <View style={ctx.s.herotop}>
-        <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>Available balance · {E.currency}</Text>
-        <Pressable accessibilityRole="button" onPress={() => E.setSubpage("Accounts")} hitSlop={8}>
+        <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>Available cash & bank · {E.currency}</Text>
+        <Pressable accessibilityRole="button" onPress={() => { E.setTab("Activity"); E.setActivityView("accounts"); }} hitSlop={8}>
           <Text style={[TYPOGRAPHY.labelSm, { color: ctx.T.heroText }]}>Accounts ({E.accounts.length}) →</Text>
         </Pressable>
       </View>
       {Object.entries(E.balanceByCurrency).length ? (
         <>
-          <Text adjustsFontSizeToFit numberOfLines={1} style={ctx.s.big}>{maskMoney(E.balance, E.currency)}</Text>
+          <Text adjustsFontSizeToFit numberOfLines={1} style={ctx.s.big}>{maskMoney(nw.availableCashAndBank, E.currency)}</Text>
           {Object.entries(E.balanceByCurrency).filter(([code]) => code !== E.currency).length > 0 && (
             <Text style={[TYPOGRAPHY.monoMd, { color: ctx.T.heroText }]}>
               {Object.entries(E.balanceByCurrency).filter(([code]) => code !== E.currency).map(([code, val]) => `${maskMoney(val, code)} ${code}`).join(" · ")}
@@ -205,20 +206,21 @@ export function SpendTab({ E, ctx }: ScreenProps) {
         <Text adjustsFontSizeToFit numberOfLines={1} style={ctx.s.big}>{maskMoney(0, E.currency)}</Text>
       )}
       {E.convertedBalanceTotal !== null && Object.keys(E.balanceByCurrency).length > 1 && (
-        <Text style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 6 }]}>Combined estimate: {maskMoney(E.convertedBalanceTotal, E.currency)} using saved rates</Text>
+        <Text style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 6 }]}>Combined accounts: {maskMoney(E.convertedBalanceTotal, E.currency)} (saved rates)</Text>
       )}
       {!!E.missingBalanceCurrencies.length && (
         <Text style={[ctx.s.meta, { color: ctx.T.heroMuted, marginTop: 4 }]}>Add rates for {E.missingBalanceCurrencies.join(", ")} to combine currencies</Text>
       )}
       <Pressable
         accessibilityRole="button"
-        onPress={() => E.setSubpage("Net worth")}
+        onPress={() => { E.setTab("Wealth"); E.setWealthView("networth"); }}
         style={{ marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.18)", flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}
       >
         <Text style={[ctx.s.meta, { color: ctx.T.heroMuted }]}>
           Net worth: <Text style={{ color: ctx.T.heroText, fontWeight: "700" }}>{maskMoney(nw.netWorth, E.currency)}</Text>
+          {nw.creditCardOutstanding > 0 ? ` · Card debt ${maskMoney(nw.creditCardOutstanding, E.currency)}` : ""}
         </Text>
-        <Text style={[TYPOGRAPHY.labelSm, { color: ctx.T.heroText }]}>Assets vs Debt →</Text>
+        <Text style={[TYPOGRAPHY.labelSm, { color: ctx.T.heroText }]}>Details →</Text>
       </Pressable>
     </LinearGradient>
   );
@@ -226,14 +228,14 @@ export function SpendTab({ E, ctx }: ScreenProps) {
   const spentCard = (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Period spending total ${maskMoney(periodSpent, E.currency)}. Tap to view breakdown by account.`}
+      accessibilityLabel={`Period spending total ${maskMoney(periodSpent, E.currency)}. Tap to inspect by account.`}
       onPress={toggleAccountBreakdown}
     >
       <Glass ctx={ctx} style={{ marginBottom: 12 }}>
         <View style={[ctx.s.herotop, { alignItems: "center" }]}>
-          <Text style={[TYPOGRAPHY.labelSm, { color: ctx.T.onSurfaceVariant }]}>{`SPENT · ${timeframeLabel[timeframe]} · ${E.currency}`}</Text>
+          <Text style={[TYPOGRAPHY.labelSm, { color: ctx.T.onSurfaceVariant }]}>{`SPENDING · ${timeframeLabel[timeframe].toUpperCase()} (${period.range.start} → ${period.range.end})`}</Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            <Text style={ctx.s.link}>{accountBreakdownOpen ? "Hide breakdown" : "By account"}</Text>
+            <Text style={ctx.s.link}>{accountBreakdownOpen ? "Hide accounts" : "By account"}</Text>
             <ChevronRight size={15} color={ctx.T.link} style={{ transform: [{ rotate: accountBreakdownOpen ? "90deg" : "0deg" }] }} />
           </View>
         </View>
@@ -242,7 +244,7 @@ export function SpendTab({ E, ctx }: ScreenProps) {
         </Text>
         {period.pendingCount > 0 && (
           <Text style={[ctx.s.meta, { marginTop: 4, color: ctx.T.warning }]}>
-            {period.pendingCount} pending transaction(s) ({maskMoney(period.pendingExpenseTotal, E.currency)}) excluded from finalized spending
+            Excludes {period.pendingCount} pending item(s) totaling {maskMoney(period.pendingExpenseTotal, E.currency)}
           </Text>
         )}
         {!ctx.layout.isDesktop && (
@@ -252,16 +254,13 @@ export function SpendTab({ E, ctx }: ScreenProps) {
               <Text style={[ctx.s.value, { color: ctx.T.link, marginTop: 2 }]}>{maskMoney(periodIncome, E.currency)}</Text>
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={ctx.s.meta}>Savings / Flow</Text>
+              <Text style={ctx.s.meta}>Net cash flow</Text>
               <Text style={[ctx.s.value, { color: netFlow >= 0 ? ctx.T.link : ctx.T.error, marginTop: 2 }]}>
                 {netFlow >= 0 ? "+" : "−"}{maskMoney(Math.abs(netFlow), E.currency)}{periodIncome > 0 ? ` (${savingsPct}%)` : ""}
               </Text>
             </View>
           </View>
         )}
-        {E.convertedMonthSummary
-          ? <Text style={[ctx.s.meta, { marginTop: 6 }]}>Converted using saved effective rates</Text>
-          : E.monthCurrencyTotals.length > 1 && <Text style={[ctx.s.meta, { marginTop: 6 }]}>Other currencies stay separate until exchange rates are saved</Text>}
       </Glass>
     </Pressable>
   );
@@ -326,11 +325,11 @@ export function SpendTab({ E, ctx }: ScreenProps) {
   return (
     <>
       {!ctx.layout.isDesktop && (
-        <Header ctx={ctx} title={first ? `Hi, ${first}` : "Spending"} sub={`${monthName} overview`} />
+        <Header ctx={ctx} title={first ? `Hi, ${first}` : "Overview"} sub={`${timeframeLabel[timeframe]} · Financial Snapshot`} />
       )}
       {onboardingCard}
-      {E.accounts.length > 0 && thoughtCard}
 
+      {/* 1. Core Financial Standing & Period Controls */}
       <Chips
         ctx={ctx}
         options={["Day", "Week", "Month", "Quarter", "Year"]}
@@ -340,16 +339,15 @@ export function SpendTab({ E, ctx }: ScreenProps) {
 
       {ctx.layout.isDesktop ? (
         <>
-          {/* Desktop 3-Column Metrics Grid */}
           <View style={ctx.s.bentoThreeCol}>
             <View style={{ flex: 1 }}>{balanceHero}</View>
             <View style={{ flex: 1 }}>{spentCard}</View>
             <Glass ctx={ctx} style={{ flex: 1, marginBottom: 12, justifyContent: "space-between" }}>
-              <Text style={[TYPOGRAPHY.labelSm, { color: ctx.T.onSurfaceVariant }]}>{`NET CASH FLOW · ${timeframeLabel[timeframe]}`}</Text>
+              <Text style={[TYPOGRAPHY.labelSm, { color: ctx.T.onSurfaceVariant }]}>{`NET CASH FLOW · ${timeframeLabel[timeframe].toUpperCase()}`}</Text>
               <Text style={[TYPOGRAPHY.headlineLg, { color: netFlow >= 0 ? ctx.T.link : ctx.T.error, fontFamily: FONT_FAMILY.mono, fontVariant: ["tabular-nums"], marginVertical: 6 }]}>
                 {netFlow >= 0 ? "+" : "−"}{maskMoney(Math.abs(netFlow), E.currency)}
               </Text>
-              <Text style={ctx.s.meta}>Income {maskMoney(periodIncome, E.currency)} · {periodIncome > 0 ? `${savingsPct}% savings rate` : "Add income"}</Text>
+              <Text style={ctx.s.meta}>Income {maskMoney(periodIncome, E.currency)} · {periodIncome > 0 ? `${savingsPct}% savings rate` : "No income in period"}</Text>
             </Glass>
           </View>
           {spendingTreeCard}
@@ -362,50 +360,140 @@ export function SpendTab({ E, ctx }: ScreenProps) {
         </>
       )}
 
-      <View style={ctx.s.bentoRow}>
-        <Pressable accessibilityRole="button" onPress={() => E.setSubpage("Financial health")} style={ctx.s.bentoCol}>
-          <Glass ctx={ctx} style={{ marginBottom: 12 }}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <ShieldCheck size={16} color={ctx.T.link} />
-                <Text style={ctx.s.title}>Financial Health</Text>
+      {/* 2. Actionable Alerts & Upcoming Obligations */}
+      {E.smartAlerts.length > 0 && (
+        <>
+          <Section ctx={ctx} title="Needs attention" right={`All alerts (${E.smartAlerts.length})`} onPress={() => E.setSubpage("Notifications")} />
+          <Glass ctx={ctx} tone={E.smartAlerts[0].tone === "error" ? "errorContainer" : "low"} style={{ marginBottom: 14 }}>
+            {E.smartAlerts.slice(0, 2).map((alert, idx) => (
+              <View key={alert.id} style={{ paddingVertical: idx === 0 ? 0 : 8, marginTop: idx === 0 ? 0 : 8, borderTopWidth: idx === 0 ? 0 : 1, borderTopColor: ctx.T.divider }}>
+                <View style={ctx.s.herotop}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+                    <Bell size={15} color={alert.tone === "error" ? ctx.T.onErrorContainer : ctx.T.warning} />
+                    <Text style={[ctx.s.title, alert.tone === "error" && { color: ctx.T.onErrorContainer }]} numberOfLines={1}>{alert.title}</Text>
+                  </View>
+                  <Badge ctx={ctx} label={alert.tone === "error" ? "Urgent" : "Review"} tone={alert.tone} />
+                </View>
+                <Text style={[ctx.s.meta, { marginTop: 4 }, alert.tone === "error" && { color: ctx.T.onErrorContainer }]}>{alert.body}</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  style={{ alignSelf: "flex-start", marginTop: 6 }}
+                  onPress={() => {
+                    E.markAlertRead(alert.id);
+                    if (alert.targetTab) E.setTab(alert.targetTab);
+                    if (alert.targetSubpage) E.setSubpage(alert.targetSubpage);
+                  }}
+                >
+                  <Text style={ctx.s.link}>{alert.actionLabel} →</Text>
+                </Pressable>
               </View>
-              <Badge ctx={ctx} tone={health.score >= 75 ? "success" : health.score >= 50 ? "warning" : "error"} label={`${health.score}/100 · ${health.grade}`} />
-            </View>
-            <Text style={[ctx.s.meta, { marginTop: 6 }]} numberOfLines={2}>
-              {health.recommendations[0] || "All five financial pillars look balanced."}
-            </Text>
+            ))}
           </Glass>
-        </Pressable>
+        </>
+      )}
 
-        <Pressable accessibilityRole="button" onPress={() => E.setSubpage("Net worth")} style={ctx.s.bentoCol}>
-          <Glass ctx={ctx} style={{ marginBottom: 12 }}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <Landmark size={16} color={ctx.T.link} />
-                <Text style={ctx.s.title}>Net Worth & Debt</Text>
-              </View>
-              <Badge ctx={ctx} tone={nw.netWorth >= 0 ? "success" : "error"} label={maskMoney(nw.netWorth, nw.currency)} />
-            </View>
-            <Text style={[ctx.s.meta, { marginTop: 6 }]} numberOfLines={2}>
-              Assets {maskMoney(nw.totalAssets, nw.currency)} · Liabilities {maskMoney(nw.totalLiabilities, nw.currency)}
-            </Text>
-          </Glass>
-        </Pressable>
-      </View>
-
-      <Section ctx={ctx} title="Cash flow trend" right="Reports" onPress={() => E.setSubpage("Reports")} />
-      <Glass ctx={ctx} style={{ marginBottom: 14 }}>
-        <CashflowTrendChart
-          ctx={ctx}
-          data={period.trendSeries.map((s) => ({ key: s.label, label: s.label, income: s.income, expense: s.spent }))}
-        />
-      </Glass>
-
+      {/* 3. Budgets Progress & Upcoming Bills / Dues / Goals */}
       <View style={ctx.s.bentoRow}>
         <View style={ctx.s.bentoCol}>
-          <Section ctx={ctx} title="Top categories" right="Manage" onPress={() => E.setSubpage("Categories")} />
+          <Section ctx={ctx} title="Monthly budgets" right={E.budgetProgress.length ? "Manage" : "Set limit"} onPress={() => { E.setTab("Planning"); E.setPlanningView("budgets"); }} />
           <Glass ctx={ctx} style={ctx.s.card}>
+            {E.budgetProgress.length ? E.budgetProgress.slice(0, 3).map((b) => (
+              <View key={b.id} style={ctx.s.cat}>
+                <View style={ctx.s.herotop}>
+                  <Text style={ctx.s.title}>{b.category}</Text>
+                  <Badge ctx={ctx} tone={b.remaining < 0 ? "error" : b.percent >= 80 ? "warning" : "primary"} label={b.remaining < 0 ? "Over limit" : b.percent >= 80 ? `${Math.round(b.percent)}% · Alert` : "On track"} />
+                </View>
+                <Bar ctx={ctx} value={b.percent} color={b.remaining < 0 ? ctx.T.error : ctx.T.primary} />
+                <Text style={[ctx.s.meta, { marginTop: 5 }]}>
+                  Used {maskMoney(b.spent, b.currency)} · {b.remaining >= 0 ? `Remaining ${maskMoney(b.remaining, b.currency)}` : `Over by ${maskMoney(Math.abs(b.remaining), b.currency)}`} · Limit {maskMoney(b.available, b.currency)}
+                </Text>
+              </View>
+            )) : (
+              <View style={{ paddingVertical: 14 }}>
+                <EmptyState ctx={ctx} text="No monthly budgets configured yet. Set category limits to spot overspending early." />
+                <PrimaryButton ctx={ctx} label="Set first budget" onPress={() => { E.setTab("Planning"); E.setPlanningView("budgets"); }} />
+              </View>
+            )}
+          </Glass>
+        </View>
+
+        <View style={ctx.s.bentoCol}>
+          <Section ctx={ctx} title="Bills, Lending & Goals" right="Planning" onPress={() => E.setTab("Planning")} />
+          <Glass ctx={ctx} style={ctx.s.card}>
+            <Row
+              ctx={ctx}
+              icon={CreditCard}
+              title="Upcoming Bills"
+              sub={unpaidUpcomingBills.length ? `Due within 7 days: ${maskMoney(E.dueThisWeek)} · ${E.overdueBills.length} overdue` : "No recurring bills scheduled yet"}
+              amount={unpaidUpcomingBills.length ? `${unpaidUpcomingBills.length} active` : "Add bill"}
+              onPress={() => { E.setTab("Planning"); E.setPlanningView("bills"); }}
+            />
+            <Row
+              ctx={ctx}
+              icon={Wallet}
+              title="Personal Lending"
+              sub={E.dues.length ? `Owed to you ${maskMoney(E.owed)} · You owe ${maskMoney(E.owe)}` : "No lending records yet"}
+              amount={`${E.dues.filter((d) => d.amount > d.paid).length} open`}
+              onPress={() => { E.setTab("Activity"); E.setActivityView("lending"); }}
+            />
+            <Row
+              ctx={ctx}
+              icon={Sparkles}
+              title="Savings & Goals"
+              sub={E.goals.length ? `${activeGoalsList.length} active goal(s) · ${goalPct}% funded overall` : "No goals created yet"}
+              amount={E.goals.length ? `${maskMoney(E.availableSavings)}/mo` : "Add goal"}
+              onPress={() => { E.setTab("Planning"); E.setPlanningView("goals"); }}
+            />
+            <Row
+              ctx={ctx}
+              icon={ShieldCheck}
+              title="Financial Health"
+              sub={health.available ? `Rated ${health.grade} (${health.configuredFactorCount}/5 factors scored)` : "Insufficient records — add accounts or income to score"}
+              amount={health.available && health.score !== null ? `${health.score}/100` : "Not scored"}
+              color={health.available && (health.score || 0) >= 75 ? ctx.T.link : ctx.T.onSurfaceVariant}
+              onPress={() => { E.setTab("Wealth"); E.setWealthView("health"); }}
+            />
+          </Glass>
+        </View>
+      </View>
+
+      {/* 4. Recent Activity & Quick Add */}
+      {E.accounts.length > 0 && thoughtCard}
+
+      <Section ctx={ctx} title="Recent activity" right="See all" onPress={() => { E.setTab("Activity"); E.setActivityView("ledger"); }} />
+      <Glass ctx={ctx} style={[ctx.s.card, { marginBottom: 14 }]}>
+        {E.tx.slice(0, 6).map((t) => <TxRow key={t.id} ctx={ctx} E={E} t={t} />)}
+        {!E.tx.length && (
+          <View style={{ paddingVertical: 14 }}>
+            <EmptyState ctx={ctx} text={E.accounts.length ? "No transactions yet. Log your first income or expense to populate cash flow." : "Add an account above before recording transactions."} />
+            <PrimaryButton ctx={ctx} label={E.accounts.length ? "Record first transaction" : "Add account"} onPress={() => { if (E.accounts.length) E.openQuickAdd(""); else { E.setTab("Activity"); E.setActivityView("accounts"); } }} />
+          </View>
+        )}
+      </Glass>
+
+      {/* 5. Secondary Analytical Charts & Breakdowns (Collapsible on smaller screens) */}
+      <Accordion ctx={ctx} title="Charts, Top Categories & Portfolio Analytics" defaultOpen={ctx.layout.isDesktop}>
+        <View style={{ gap: 14 }}>
+          <View>
+            <View style={[ctx.s.herotop, { marginBottom: 8 }]}>
+              <Text style={ctx.s.title}>Cash flow trend ({timeframeLabel[timeframe]})</Text>
+              <Pressable accessibilityRole="button" onPress={() => E.setSubpage("Reports")}>
+                <Text style={ctx.s.link}>Full report →</Text>
+              </Pressable>
+            </View>
+            <CashflowTrendChart
+              ctx={ctx}
+              data={period.trendSeries.map((s) => ({ key: s.label, label: s.label, income: s.income, expense: s.spent }))}
+            />
+          </View>
+
+          <View style={{ borderTopWidth: 1, borderTopColor: ctx.T.divider, paddingTop: 12 }}>
+            <View style={[ctx.s.herotop, { marginBottom: 6 }]}>
+              <Text style={ctx.s.title}>Top spending categories</Text>
+              <Pressable accessibilityRole="button" onPress={() => { E.setTab("Activity"); E.setActivityView("categories"); }}>
+                <Text style={ctx.s.link}>Categories →</Text>
+              </Pressable>
+            </View>
             {(period.categoryTotals.length ? period.categoryTotals : E.catTotals).length ? (period.categoryTotals.length ? period.categoryTotals : E.catTotals).slice(0, 5).map(([n, v], i) => (
               <View key={n} style={ctx.s.cat}>
                 <View style={ctx.s.herotop}>
@@ -414,44 +502,22 @@ export function SpendTab({ E, ctx }: ScreenProps) {
                 </View>
                 <Bar ctx={ctx} value={periodSpent ? (v / periodSpent) * 100 : 0} color={i % 2 === 0 ? ctx.T.primary : ctx.T.onSurface} />
               </View>
-            )) : <EmptyState ctx={ctx} text="No spending recorded in this period yet." />}
-          </Glass>
-        </View>
+            )) : <EmptyState ctx={ctx} text="No categorized expenses in this period yet." />}
+          </View>
 
-        <View style={ctx.s.bentoCol}>
-          <Section ctx={ctx} title="Recent activity" right="See all" onPress={() => E.setSubpage("Transactions")} />
-          <Glass ctx={ctx} style={ctx.s.card}>
-            {E.tx.slice(0, 6).map((t) => <TxRow key={t.id} ctx={ctx} E={E} t={t} />)}
-            {!E.tx.length && <EmptyState ctx={ctx} text={E.accounts.length ? "Tap Quick Add to log your first transaction." : "Add an account above to start recording."} />}
-          </Glass>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => { E.setTab("Wealth"); E.setWealthView("portfolio"); }}
+            style={{ borderTopWidth: 1, borderTopColor: ctx.T.divider, paddingTop: 12, flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={ctx.s.title}>Investments & Portfolio</Text>
+              <Text style={ctx.s.meta}>{E.assets.length ? `${E.assets.length} holding(s) · Manual value ${maskMoney(nw.investmentAssets)}` : "No investment holdings tracked yet"}</Text>
+            </View>
+            <Text style={ctx.s.link}>Open Wealth →</Text>
+          </Pressable>
         </View>
-      </View>
-
-      <Section ctx={ctx} title="Wealth & obligations snapshot" right="Net worth" onPress={() => E.setSubpage("Net worth")} />
-      <View style={ctx.s.bentoRow}>
-        <Pressable accessibilityRole="button" onPress={() => E.setTab("Bill")} style={ctx.s.bentoCol}>
-          <Glass ctx={ctx} style={{ marginBottom: 12 }}>
-            <Text style={ctx.s.title}>Upcoming Bills & Loans</Text>
-            <Text style={[ctx.s.meta, { marginTop: 4 }]}>
-              Due within 7 days: {maskMoney(E.dueThisWeek)} · {E.overdueBills.length} overdue
-            </Text>
-            <Text style={[ctx.s.meta, { marginTop: 4 }]}>
-              You owe {maskMoney(E.owe)} · Owed to you {maskMoney(E.owed)}
-            </Text>
-          </Glass>
-        </Pressable>
-        <Pressable accessibilityRole="button" onPress={() => E.setTab("Invest")} style={ctx.s.bentoCol}>
-          <Glass ctx={ctx} style={{ marginBottom: 12 }}>
-            <Text style={ctx.s.title}>Portfolio & Goals</Text>
-            <Text style={[ctx.s.meta, { marginTop: 4 }]}>
-              Investments: {maskMoney(nw.investmentAssets)} ({E.assets.length} holdings)
-            </Text>
-            <Text style={[ctx.s.meta, { marginTop: 4 }]}>
-              Goals: {activeGoalCount} active · {goalPct}% funded
-            </Text>
-          </Glass>
-        </Pressable>
-      </View>
+      </Accordion>
     </>
   );
 }
@@ -459,14 +525,15 @@ export function SpendTab({ E, ctx }: ScreenProps) {
 export function TxRow({ ctx, E, t }: { ctx: ScreenProps["ctx"]; E: ScreenProps["E"]; t: Tx }) {
   const account = E.accounts.find((item) => item.id === t.accountId);
   const accountLabel = account ? `${account.name}${account.accountMask ? ` · ••${account.accountMask}` : ""}` : t.accountName || "Account";
-  const sourceLabel = t.source === "sms" ? "SMS" : t.source === "csv" ? "CSV" : t.source === "bill_payment" ? "Bill" : "Manual";
+  const sourceLabel = t.source === "sms" ? "Reviewed SMS" : t.source === "csv" ? "CSV" : t.source === "bill_payment" ? "Bill" : "Manual";
   const statusPrefix = t.status === "pending" ? "Pending · " : "";
+  const hasSeparateMerchant = Boolean(t.merchant && t.merchant.trim() && t.merchant.trim().toLowerCase() !== t.title.trim().toLowerCase());
   const amountText = E.privacyHideBalances ? "••••" : ((t.kind === "income" ? "+" : t.kind === "transfer" ? "↔ " : "−") + ctx.money(t.amount, t.currency));
   return (
     <Row
       ctx={ctx}
-      title={t.merchant && t.merchant !== t.title ? `${t.title} (${t.merchant})` : t.title}
-      sub={`${statusPrefix}${t.category} · ${accountLabel} · ${sourceLabel} · ${ctx.fmtDate(t.date)}${t.tags?.length ? ` · #${t.tags.join(" #")}` : ""}`}
+      title={hasSeparateMerchant ? t.merchant! : t.title}
+      sub={`${hasSeparateMerchant ? `${t.title} · ` : ""}${statusPrefix}${t.category} · ${accountLabel} · ${sourceLabel} · ${ctx.fmtDate(t.date)}${t.tags?.length ? ` · #${t.tags.join(" #")}` : ""}`}
       amount={amountText}
       color={t.status === "pending" ? ctx.T.warning : t.kind === "income" ? ctx.T.link : ctx.T.onSurface}
       icon={t.kind === "income" ? ArrowDownLeft : t.kind === "transfer" ? ArrowLeftRight : ArrowUpRight}
@@ -488,6 +555,7 @@ export function TransactionsScreen({ E, ctx }: ScreenProps) {
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [sortBy, setSortBy] = useState<"Newest" | "Oldest" | "Highest" | "Lowest">("Newest");
   const [serverRows, setServerRows] = useState<Tx[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -585,12 +653,22 @@ export function TransactionsScreen({ E, ctx }: ScreenProps) {
     return () => clearTimeout(timer);
   }, [filterKey, invalidCustomRange, E.cloud, E.offline, E.tx]);
 
-  const list = serverRows;
+  const list = useMemo(() => {
+    const sorted = [...serverRows];
+    if (sortBy === "Oldest") sorted.sort((a, b) => a.date.localeCompare(b.date));
+    else if (sortBy === "Highest") sorted.sort((a, b) => b.amount - a.amount);
+    else if (sortBy === "Lowest") sorted.sort((a, b) => a.amount - b.amount);
+    else sorted.sort((a, b) => b.date.localeCompare(a.date));
+    return sorted;
+  }, [serverRows, sortBy]);
   const groups = useMemo(() => {
+    if (sortBy === "Highest" || sortBy === "Lowest") {
+      return list.length ? [[sortBy === "Highest" ? "Sorted by highest amount" : "Sorted by lowest amount", list] as [string, Tx[]]] : [];
+    }
     const m: Record<string, Tx[]> = {};
     list.forEach((t) => { const k = ctx.fmtDate(t.date); (m[k] = m[k] || []).push(t); });
     return Object.entries(m);
-  }, [list, ctx]);
+  }, [list, sortBy, ctx]);
 
   const accountLabel = (id: string) => {
     const account = E.accounts.find((item) => item.id === id);
@@ -670,6 +748,8 @@ export function TransactionsScreen({ E, ctx }: ScreenProps) {
           <Chips ctx={ctx} options={["All", "Manual", "CSV", "Reviewed SMS", "Bill payment"]} value={sourceFilter} onChange={setSourceFilter} />
           <Text style={[ctx.s.meta, { marginTop: 6, marginBottom: 4, fontWeight: "600" }]}>Status</Text>
           <Chips ctx={ctx} options={["All", "Completed", "Pending"]} value={statusFilter} onChange={setStatusFilter} />
+          <Text style={[ctx.s.meta, { marginTop: 6, marginBottom: 4, fontWeight: "600" }]}>Sort order</Text>
+          <Chips ctx={ctx} options={["Newest", "Oldest", "Highest", "Lowest"]} value={sortBy} onChange={(v) => setSortBy(v as any)} />
           <Field ctx={ctx} label="Tag filter" value={tagFilter} onChangeText={setTagFilter} placeholder="e.g. food, travel" />
         </Glass>
       )}
@@ -689,7 +769,19 @@ export function TransactionsScreen({ E, ctx }: ScreenProps) {
         </Pressable>
       )}
       {loading && !list.length && <Text style={ctx.s.help}>Loading transactions…</Text>}
-      {!groups.length && !loading && <EmptyState ctx={ctx} text="Nothing matches your search." />}
+      {!groups.length && !loading && (
+        <Glass ctx={ctx} style={{ marginTop: 12 }}>
+          <EmptyState
+            ctx={ctx}
+            text={E.tx.length === 0 ? "No transactions yet. Record income, expenses, or transfers to start tracking cash flow." : "Nothing matches the current search or filters."}
+          />
+          {E.tx.length === 0 ? (
+            <PrimaryButton ctx={ctx} label="Record first transaction" onPress={() => E.setSubpage("Add transaction")} />
+          ) : (
+            <GhostButton ctx={ctx} label="Reset search & filters" onPress={() => { setQ(""); resetFilters(); }} />
+          )}
+        </Glass>
+      )}
     </>
   );
 }
@@ -1086,7 +1178,9 @@ export function AccountsScreen({ E, ctx }: ScreenProps) {
       <View style={[ctx.s.herotop, { marginBottom: 14 }]}>
         <View style={{ flex: 1 }}>
           <Text accessibilityRole="header" style={ctx.s.h1}>Accounts</Text>
-          <Text style={ctx.s.sub}>Balances and statement reconciliations</Text>
+          <Text style={ctx.s.sub}>
+            Bank, cash & credit balances · {E.lastSyncedAt ? `Synced ${ctx.fmtDate(E.lastSyncedAt.slice(0, 10))}` : "Manual & imported ledger"}
+          </Text>
         </View>
         <Pressable accessibilityRole="button" onPress={startAddingAccount} style={[ctx.s.pay, { paddingHorizontal: 14 }]}>
           <Plus size={14} color={ctx.T.onPrimary} />
@@ -1096,6 +1190,12 @@ export function AccountsScreen({ E, ctx }: ScreenProps) {
 
       <Glass ctx={ctx} style={ctx.s.card}>
         {E.accounts.map((account) => {
+          const freshIso = (account.updatedAt || E.lastSyncedAt || "").slice(0, 10);
+          const typeLabel = account.type === "credit" ? "Credit card" : account.type === "cash" ? "Cash wallet" : "Bank account";
+          const balanceNote = account.type === "credit" && account.balance < 0
+            ? `Outstanding ${ctx.money(Math.abs(account.balance), account.currency)}`
+            : ctx.money(account.balance, account.currency);
+          const subLine = `${typeLabel}${account.institutionName ? ` · ${account.institutionName}` : ""} · ${account.currency}${account.accountMask ? ` · ••${account.accountMask}` : ""}${freshIso ? ` · Updated ${ctx.fmtDate(freshIso)}` : ""}`;
           const actions = (
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: ctx.layout.isWide ? "flex-end" : "flex-start", gap: 6 }}>
               <Pressable
@@ -1119,8 +1219,10 @@ export function AccountsScreen({ E, ctx }: ScreenProps) {
             return (
               <Row
                 key={account.id} ctx={ctx} title={account.name}
-                sub={`${cap(account.type)}${account.institutionName ? ` · ${account.institutionName}` : ""} · ${account.currency}${account.accountMask ? ` · ••${account.accountMask}` : ""}`}
-                amount={ctx.money(account.balance, account.currency)} icon={Wallet}
+                sub={subLine}
+                amount={E.privacyHideBalances ? "••••••" : balanceNote}
+                color={account.balance < 0 ? ctx.T.error : ctx.T.onSurface}
+                icon={account.type === "credit" ? CreditCard : account.type === "cash" ? Wallet : Landmark}
                 right={actions}
               />
             );
@@ -1129,8 +1231,10 @@ export function AccountsScreen({ E, ctx }: ScreenProps) {
             <View key={account.id} style={{ borderBottomWidth: 1, borderBottomColor: ctx.T.divider, paddingBottom: 10 }}>
               <Row
                 ctx={ctx} title={account.name}
-                sub={`${cap(account.type)}${account.institutionName ? ` · ${account.institutionName}` : ""} · ${account.currency}${account.accountMask ? ` · ••${account.accountMask}` : ""}`}
-                amount={ctx.money(account.balance, account.currency)} icon={Wallet}
+                sub={subLine}
+                amount={E.privacyHideBalances ? "••••••" : balanceNote}
+                color={account.balance < 0 ? ctx.T.error : ctx.T.onSurface}
+                icon={account.type === "credit" ? CreditCard : account.type === "cash" ? Wallet : Landmark}
               />
               <View style={{ paddingLeft: 52, marginTop: 4 }}>{actions}</View>
             </View>
@@ -1182,8 +1286,8 @@ export function AccountsScreen({ E, ctx }: ScreenProps) {
         })()}
 
         {!E.accounts.length && (
-          <View style={{ paddingVertical: 16 }}>
-            <EmptyState ctx={ctx} text="No accounts yet." />
+          <View style={{ paddingVertical: 16, gap: 8 }}>
+            <EmptyState ctx={ctx} text="Add a Bank account (savings/checking), Cash wallet, or Credit card (negative balance = due) to track live balances and net worth accurately." />
             <PrimaryButton ctx={ctx} label="Add your first account" onPress={startAddingAccount} />
           </View>
         )}
@@ -1314,6 +1418,7 @@ export function ProviderSetupScreen({ E, ctx }: ScreenProps) {
 // ---------------- Categories (Full CRUD via /api/categories) ----------------
 export function CategoriesScreen({ E, ctx }: ScreenProps) {
   const [kind, setKind] = useState<"expense" | "income">("expense");
+  const [catSearch, setCatSearch] = useState("");
   const [newName, setNewName] = useState("");
   const [newLimit, setNewLimit] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -1321,9 +1426,13 @@ export function CategoriesScreen({ E, ctx }: ScreenProps) {
   const [editLimit, setEditLimit] = useState("");
 
   const nowMonth = new Date().toISOString().slice(0, 7);
-  const filteredCats = E.categories.filter((c) => c.type === kind);
+  const filteredCats = E.categories.filter(
+    (c) => c.type === kind && c.name.toLowerCase().includes(catSearch.trim().toLowerCase()),
+  );
   const expenseCount = E.categories.filter((c) => c.type === "expense").length;
   const incomeCount = E.categories.filter((c) => c.type === "income").length;
+  const fallbackTarget = E.categories.find((c) => c.type === kind && c.name.toLowerCase() === "other")?.name
+    || (kind === "income" ? "Other Income" : "Other");
 
   const statsForCategory = (catName: string) => {
     const matching = E.tx.filter((t) => t.kind === kind && t.category === catName && t.date.slice(0, 7) === nowMonth);
@@ -1371,6 +1480,19 @@ export function CategoriesScreen({ E, ctx }: ScreenProps) {
             </Pressable>
           );
         })}
+      </View>
+
+      {/* Category Search */}
+      <View style={[ctx.s.amountBox, { height: 46, borderRadius: RADII.full }]}>
+        <Search size={16} color={ctx.T.onSurfaceVariant} />
+        <TextInput
+          accessibilityLabel="Search categories"
+          value={catSearch}
+          onChangeText={setCatSearch}
+          placeholder={`Search ${kind} categories…`}
+          placeholderTextColor={ctx.T.outline}
+          style={{ flex: 1, color: ctx.T.onSurface, ...TYPOGRAPHY.bodyMd }}
+        />
       </View>
 
       {/* Add Category Card */}
@@ -1433,10 +1555,26 @@ export function CategoriesScreen({ E, ctx }: ScreenProps) {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Delete ${cat.name}`}
-                    onPress={() => E.openConfirm("Delete category?", `Remove "${cat.name}" from your category list? Existing transactions keep their text label.`, [
-                      { label: "Delete", tone: "danger", onPress: () => E.deleteCategory(cat.id) },
-                      { label: "Cancel", tone: "neutral", onPress: () => {} },
-                    ])}
+                    onPress={() => {
+                      const affectedCount = E.tx.filter((t) => t.kind === kind && t.category === cat.name).length;
+                      if (affectedCount > 0) {
+                        const targetLabel = cat.name === fallbackTarget ? (kind === "income" ? "Uncategorized Income" : "Uncategorized") : fallbackTarget;
+                        E.openConfirm(
+                          `Remove "${cat.name}"?`,
+                          `${affectedCount} existing transaction(s) use "${cat.name}". Reassign them to "${targetLabel}" or keep their original labels?`,
+                          [
+                            { label: `Reassign to ${targetLabel} & delete`, tone: "primary", onPress: () => E.deleteCategoryWithReassign(cat.id, cat.name, kind, targetLabel) },
+                            { label: "Keep labels & delete", tone: "danger", onPress: () => E.deleteCategory(cat.id) },
+                            { label: "Cancel", tone: "neutral", onPress: () => {} },
+                          ],
+                        );
+                      } else {
+                        E.openConfirm("Delete category?", `Remove "${cat.name}" from your category list?`, [
+                          { label: "Delete", tone: "danger", onPress: () => E.deleteCategory(cat.id) },
+                          { label: "Cancel", tone: "neutral", onPress: () => {} },
+                        ]);
+                      }
+                    }}
                     style={{ padding: 6 }}
                   >
                     <Trash2 size={15} color={ctx.T.error} />
