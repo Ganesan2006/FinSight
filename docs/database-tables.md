@@ -9,7 +9,7 @@ migrations before deploying code that depends on them. See [Supabase setup](supa
 
 | Table | Purpose |
 | --- | --- |
-| `users` | Login identity and authentication data: email, password hash, verification/reset token hashes, session version, and account deletion schedule. |
+| `users` | Login identity and authentication data: email, password hash, password reset token hash, session version, and account deletion schedule. |
 | `profiles` | User-facing profile and preferences such as name, phone, display currency, theme, and monthly income. The profile ID matches the user ID. |
 | `subscriptions` | Per-user app plan, status, billing cycle, and plan period metadata. |
 | `connected_sources` | Records optional broker or card provider connections and their status/metadata; it does not perform bank aggregation. |

@@ -1435,12 +1435,6 @@ function AuthGate({ E, ctx }: { E: Engine; ctx: Ctx }) {
                     </View>
                   )}
 
-                  {(E.authErrorCode === "EMAIL_NOT_VERIFIED" || E.authError.toLowerCase().includes("verify your email")) && (
-                    <Pressable accessibilityRole="button" onPress={() => { void E.resendVerification(email); }} style={{ paddingVertical: 6 }}>
-                      <Text style={[ctx.s.link, { textAlign: "center" }]}>Send another verification link</Text>
-                    </Pressable>
-                  )}
-
                   <Pressable
                     accessibilityRole="button"
                     style={[ctx.s.save, { marginTop: 2, opacity: E.authBusy || !E.cloud ? 0.55 : 1 }]}

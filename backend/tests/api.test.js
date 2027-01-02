@@ -379,3 +379,62 @@ test("POST /api/transactions/check-duplicate and POST /api/net-worth/snapshots v
     assert.equal(snapRes.status, 200);
   });
 });
+
+test("POST /api/auth/register signs in immediately without email verification and verification routes are removed", async () => {
+  const savedFindUserByEmail = mockDb.findUserByEmail;
+  const savedCreateUser = mockDb.createUser;
+  const savedSaveSubscription = mockDb.saveSubscription;
+  let createdRow = null;
+
+  mockDb.findUserByEmail = async (email) => (email === "new@example.com" ? createdRow : null);
+  mockDb.createUser = async (row) => {
+    createdRow = { id: "77777777-7777-4777-8777-777777777777", ...row, email_verified_at: null };
+    return createdRow;
+  };
+  mockDb.saveSubscription = async (userId, patch) => ({ user_id: userId, ...patch });
+
+  try {
+    await withServer(async (baseUrl) => {
+      const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullName: "New User",
+          phone: "+919876543210",
+          email: "new@example.com",
+          password: "strong-password-123",
+          currency: "INR",
+        }),
+      });
+      assert.equal(regRes.status, 201);
+      const regBody = await regRes.json();
+      assert.equal(typeof regBody.token, "string");
+      assert.equal(regBody.verificationRequired, undefined);
+      assert.equal(regBody.user.email, "new@example.com");
+      assert.equal(createdRow.email_verification_token_hash, undefined);
+      assert.equal(createdRow.email_verification_expires_at, undefined);
+
+      const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "new@example.com", password: "strong-password-123" }),
+      });
+      assert.equal(loginRes.status, 200);
+      assert.equal(typeof (await loginRes.json()).token, "string");
+
+      const resendRes = await fetch(`${baseUrl}/api/auth/verification/resend`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "new@example.com" }),
+      });
+      assert.equal(resendRes.status, 404);
+
+      const verifyRes = await fetch(`${baseUrl}/api/auth/verify-email?token=${"a".repeat(43)}`);
+      assert.equal(verifyRes.status, 404);
+    });
+  } finally {
+    mockDb.findUserByEmail = savedFindUserByEmail;
+    mockDb.createUser = savedCreateUser;
+    mockDb.saveSubscription = savedSaveSubscription;
+  }
+});

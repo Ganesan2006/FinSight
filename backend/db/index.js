@@ -155,7 +155,7 @@ async function findUserByEmail(email) {
   return data;
 }
 async function findUserByToken(column, tokenHash) {
-  if (!["email_verification_token_hash", "password_reset_token_hash"].includes(column)) throw new Error("Invalid token lookup");
+  if (!["password_reset_token_hash"].includes(column)) throw new Error("Invalid token lookup");
   const { data, error } = await sb.from("users").select("*").eq(column, tokenHash).maybeSingle();
   if (error) throw makeDbError(error);
   return data;

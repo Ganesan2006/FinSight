@@ -72,10 +72,10 @@ and filtered-message tables, with retention metadata; connect the SMS worker to
 these tables before relying on cross-restart processing.
 
 The app uses custom API sign-up and sign-in routes backed by Supabase Postgres.
-New accounts verify their email and password recovery uses expiring email links
-through Resend. Set `AUTH_PUBLIC_URL` to the public API origin, `RESEND_API_KEY`,
-and a verified `AUTH_EMAIL_FROM` sender in `backend/.env`. Existing users are
-preserved as verified when the migration is applied. Auth throttling is in-memory
+New accounts are signed in immediately without email verification. Password
+recovery uses expiring email links through Resend: set `AUTH_PUBLIC_URL` to the
+public API origin, `RESEND_API_KEY`, and a verified `AUTH_EMAIL_FROM` sender in
+`backend/.env`. Auth throttling is in-memory
 per API process, so deployments with multiple API replicas should put a shared
 rate-limit store in front of the service. The server uses a private Supabase key
 and scopes finance queries to the authenticated user; the mobile app never

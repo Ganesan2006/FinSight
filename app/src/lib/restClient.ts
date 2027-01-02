@@ -154,13 +154,11 @@ export const apiHealthSms = () => request<{ ok: boolean; service: string }>("/ap
 // ---------- auth ----------
 export interface AuthUser { id: string; fullName: string; email: string; phone: string }
 export async function apiRegister(fullName: string, phone: string, email: string, password: string, currency = "INR") {
-  const json = await request<{ token?: string; user?: AuthUser; verificationRequired?: boolean }>("/api/auth/register", { method: "POST", body: { fullName, phone, email, password, currency } });
-  if (json.token) {
-    await AsyncStorage.removeItem(WORKSPACE_CACHE_KEY);
-    await clearSmsBackgroundJobs();
-    await setAuthToken(json.token);
-  }
-  return { user: json.user, verificationRequired: Boolean(json.verificationRequired) };
+  const json = await request<{ token: string; user: AuthUser }>("/api/auth/register", { method: "POST", body: { fullName, phone, email, password, currency } });
+  await AsyncStorage.removeItem(WORKSPACE_CACHE_KEY);
+  await clearSmsBackgroundJobs();
+  await setAuthToken(json.token);
+  return json.user;
 }
 export async function apiLogin(email: string, password: string) {
   const json = await request<{ token: string; user: AuthUser }>("/api/auth/login", { method: "POST", body: { email, password } });
@@ -171,8 +169,6 @@ export async function apiLogin(email: string, password: string) {
 }
 export const apiRequestPasswordReset = (email: string) =>
   request<{ ok: boolean }>("/api/auth/password-reset/request", { method: "POST", body: { email } });
-export const apiResendVerification = (email: string) =>
-  request<{ ok: boolean }>("/api/auth/verification/resend", { method: "POST", body: { email } });
 export async function apiMe() {
   return request<AuthUser | null>("/api/auth/me");
 }

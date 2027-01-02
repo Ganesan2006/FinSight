@@ -111,7 +111,6 @@ export function useAppEngine() {
   const [authMode, setAuthMode] = useState<"welcome" | "login" | "signup" | "reset">("login");
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
-  const [authErrorCode, setAuthErrorCode] = useState<string | undefined>(undefined);
   const [authRetryAfter, setAuthRetryAfter] = useState<number | undefined>(undefined);
   const [authInfo, setAuthInfo] = useState("");
   const [authEmail, setAuthEmail] = useState("");
@@ -613,23 +612,16 @@ export function useAppEngine() {
   const signUp = async (value: UserProfile, password: string) => {
     if (!cloud) { setAuthError("The API is not configured. Set EXPO_PUBLIC_API_URL to sign up."); return; }
     if (authBusy) return;
-    setAuthError(""); setAuthErrorCode(undefined); setAuthRetryAfter(undefined); setAuthInfo("");
+    setAuthError(""); setAuthRetryAfter(undefined); setAuthInfo("");
     setAuthBusy(true);
     try {
-      const result = await rest.apiRegister(value.fullName, value.phone, value.email, password, value.currency || "INR");
-      if (result.verificationRequired) {
-        setAuthEmail(value.email);
-        setAuthInfo("Account created. Check your email and verify the address before signing in.");
-        setAuthMode("login");
-      } else if (result.user) {
-        setProfile({ fullName: result.user.fullName, email: result.user.email, phone: result.user.phone });
-        setCurrency(value.currency || "INR");
-        await refreshCloud();
-        notify("Account created", `Welcome, ${value.fullName.split(" ")[0]}!`);
-      }
+      const user = await rest.apiRegister(value.fullName, value.phone, value.email, password, value.currency || "INR");
+      setProfile({ fullName: user.fullName, email: user.email, phone: user.phone });
+      setCurrency(value.currency || "INR");
+      await refreshCloud();
+      notify("Account created", `Welcome, ${value.fullName.split(" ")[0]}!`);
     } catch (error: any) {
       setAuthError(error?.message || "We couldn't create your account. Please try again.");
-      setAuthErrorCode(error?.code);
       setAuthRetryAfter(error?.retryAfterSeconds);
     } finally { setAuthBusy(false); }
   };
@@ -637,7 +629,7 @@ export function useAppEngine() {
   const signIn = async (email: string, password: string) => {
     if (!cloud) { setAuthError("The API is not configured. Set EXPO_PUBLIC_API_URL to sign in."); return; }
     if (authBusy) return;
-    setAuthError(""); setAuthErrorCode(undefined); setAuthRetryAfter(undefined); setAuthInfo("");
+    setAuthError(""); setAuthRetryAfter(undefined); setAuthInfo("");
     setAuthBusy(true);
     try {
       const user = await rest.apiLogin(email, password);
@@ -646,7 +638,6 @@ export function useAppEngine() {
       await refreshCloud();
     } catch (error: any) {
       setAuthError(error?.message || "We couldn't sign you in. Please try again.");
-      setAuthErrorCode(error?.code);
       setAuthRetryAfter(error?.retryAfterSeconds);
     } finally { setAuthBusy(false); }
   };
@@ -681,20 +672,9 @@ export function useAppEngine() {
     else notify("Reset link sent", `Check ${email} to choose a new password.`);
   });
 
-  const resendVerification = async (email: string) => {
-    try {
-      await rest.apiResendVerification(email.trim().toLowerCase());
-      setAuthInfo("If your account needs verification, a new link has been sent.");
-      setAuthError(""); setAuthErrorCode(undefined);
-    } catch (error: any) {
-      setAuthError(error?.message || "Could not send a verification link.");
-      setAuthRetryAfter(error?.retryAfterSeconds);
-    }
-  };
-
   const logout = async () => {
     subpageHistory.current = []; subpageRef.current = ""; setSubpageState(""); setMoreOpen(false);
-    setAuthError(""); setAuthErrorCode(undefined); setAuthRetryAfter(undefined); setAuthInfo("");
+    setAuthError(""); setAuthRetryAfter(undefined); setAuthInfo("");
     setDeletionPending(false);
     setOffline(false);
     if (cloud) { await rest.apiLogout(); setProfile(null); setAuthMode("login"); }
@@ -1129,7 +1109,7 @@ export function useAppEngine() {
   };
 
   return {
-    cloud, profile, profileLoaded, authMode, setAuthMode, authBusy, authError, setAuthError, authErrorCode, authRetryAfter, authInfo, setAuthInfo, authEmail, setAuthEmail, deletionPending,
+    cloud, profile, profileLoaded, authMode, setAuthMode, authBusy, authError, setAuthError, authRetryAfter, authInfo, setAuthInfo, authEmail, setAuthEmail, deletionPending,
     refreshCloud, syncing, lastSyncedAt, confirmModal, setConfirmModal, openConfirm, showAlert,
     tab, setTab: selectTab, activityView, setActivityView, planningView, setPlanningView, wealthView, setWealthView,
     subpage, backLabel: subpageHistory.current[subpageHistory.current.length - 1] || tab, setSubpage, goBack, selected, setSelected, quickOpen, setQuickOpen, quickThoughtSeed, setQuickThoughtSeed, openQuickAdd, moreOpen, setMoreOpen, toast, setToast, lastUndo, undoLastAction, clearUndo,
@@ -1137,7 +1117,7 @@ export function useAppEngine() {
     currency, themeName, accounts, tx, dues, duePayments, assets, invTx, goals, goalContributions, bills, billPayments, billOccurrences, remainingBillAmount, budgets, categories, monthlyIncome, monthlyIncomeCurrency,
     reconciliations, exchangeRates, importBatches, connectedSources, netWorthSnapshots, onboardingCompleted, aiAssistantEnabled, biometricLockEnabled, privacyHideBalances, setOnboardingCompleted, setPrivacyHideBalances, subscription, setSubscription, offline, balance, balanceByCurrency, convertedBalanceTotal, missingBalanceCurrencies,
     monthCurrencyTotals, convertedMonthSummary, rateFor, convertToBase, budgetProgress, budgetAlerts, spendByAccount, spent, income, catTotals, categoryCurrencySpent, owe, owed, investedTotal, portfolioValue, monthlyBills, availableSavings, dueThisWeek, dueThisWeekByCurrency, overdueBills,
-    signUp, signIn, cancelAccountDeletion, resetPassword, resendVerification, logout, logoutAllDevices, deleteAccount,
+    signUp, signIn, cancelAccountDeletion, resetPassword, logout, logoutAllDevices, deleteAccount,
     quickAdd, deleteTx, editTx, addAccount, updateAccount, reconcileAccount, removeAccount,
     addCategory, editCategory, deleteCategory, deleteCategoryWithReassign, connectSource, disconnectSource,
     editDue, payDue, editDuePayment, deleteDuePayment, deleteDue,

@@ -23,9 +23,9 @@ app does not connect to the database directly. The Express API and SMS parser
 use the server-only secret key; never put that key in an `EXPO_PUBLIC_*`
 variable or the mobile app.
 
-New registrations require email verification, and password reset links expire
-after one hour and revoke existing JWT sessions. Configure `AUTH_PUBLIC_URL`,
-`RESEND_API_KEY`, and a verified `AUTH_EMAIL_FROM` sender in `backend/.env`.
-Existing users are marked verified by the migration so they can keep signing
-in. API rate limits are process-local; a multi-instance deployment needs a
-shared rate-limit store or gateway rule.
+New registrations sign in immediately without email verification. Password reset
+links expire after one hour and revoke existing JWT sessions; configure
+`AUTH_PUBLIC_URL`, `RESEND_API_KEY`, and a verified `AUTH_EMAIL_FROM` sender in
+`backend/.env` to enable password recovery emails. API rate limits are
+process-local; a multi-instance deployment needs a shared rate-limit store or
+gateway rule.
